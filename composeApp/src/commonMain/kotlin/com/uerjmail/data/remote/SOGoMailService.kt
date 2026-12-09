@@ -5,6 +5,7 @@ import com.uerjmail.data.parser.SOGoInboxParser
 import com.uerjmail.domain.model.Inbox
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.cookies.cookies
+import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -20,7 +21,6 @@ class SOGoMailService(
     suspend fun getInbox(email: String): Result<Inbox> {
         return try {
             val username = email.trim()
-
             val inboxUrl =
                 "$BASE_URL/SOGo/so/$username/Mail/0/folderINBOX/view"
 
@@ -31,15 +31,12 @@ class SOGoMailService(
             }
 
             if (csrfCookie == null) {
-                val cookieNames = sessionCookies.joinToString {
-                    it.name
-                }
+                val cookieNames = sessionCookies.joinToString { it.name }
 
                 return Result.failure(
                     Exception(
                         "Cookie CSRF não encontrado. Cookies disponíveis: " +
-                            if (cookieNames.isBlank()) "nenhum"
-                            else cookieNames
+                            if (cookieNames.isBlank()) "nenhum" else cookieNames
                     )
                 )
             }
@@ -69,8 +66,50 @@ class SOGoMailService(
             }
 
             val inbox = SOGoInboxParser.parse(responseBody)
-
             Result.success(inbox)
+
+        } catch (exception: Exception) {
+            Result.failure(exception)
+        }
+    }
+
+    suspend fun getEmailDetails(
+        email: String,
+        uid: Long
+    ): Result<String> {
+        return try {
+            val username = email.trim()
+
+            val emailUrl =
+                "$BASE_URL/SOGo/so/$username/Mail/0/folderINBOX/$uid/view"
+
+            val sessionCookies = client.cookies(emailUrl)
+
+            val csrfCookie = sessionCookies.firstOrNull {
+                it.name.equals("XSRF-TOKEN", ignoreCase = true)
+            }
+
+            if (csrfCookie == null) {
+                return Result.failure(
+                    Exception("Cookie CSRF não encontrado.")
+                )
+            }
+
+            val response = client.get(emailUrl) {
+                header("X-XSRF-TOKEN", csrfCookie.value)
+            }
+
+            val responseBody = response.bodyAsText()
+
+            if (response.status.value !in 200..299) {
+                return Result.failure(
+                    Exception(
+                        "Falha ao carregar e-mail: HTTP ${response.status.value}"
+                    )
+                )
+            }
+
+            Result.success(responseBody)
 
         } catch (exception: Exception) {
             Result.failure(exception)

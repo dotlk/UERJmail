@@ -1,6 +1,7 @@
 ﻿
 package com.uerjmail
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -28,6 +29,7 @@ import androidx.compose.ui.unit.sp
 import com.uerjmail.data.remote.HttpClientFactory
 import com.uerjmail.data.remote.SOGoAuthService
 import com.uerjmail.data.remote.SOGoMailService
+import com.uerjmail.domain.model.EmailMessage
 import com.uerjmail.domain.model.Inbox
 import kotlinx.coroutines.launch
 
@@ -224,6 +226,10 @@ fun InboxScreen(
         mutableIntStateOf(0)
     }
 
+    var selectedMessage by remember {
+        mutableStateOf<EmailMessage?>(null)
+    }
+
     LaunchedEffect(email, reloadKey) {
         isLoading = true
         errorMessage = null
@@ -240,6 +246,18 @@ fun InboxScreen(
         }
 
         isLoading = false
+    }
+
+    if (selectedMessage != null) {
+        EmailDetailsScreen(
+            email = email,
+            message = selectedMessage!!,
+            mailService = mailService,
+            onBack = {
+                selectedMessage = null
+            }
+        )
+        return
     }
 
     val currentInbox = inbox
@@ -309,6 +327,9 @@ fun InboxScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clickable {
+                                selectedMessage = message
+                            }
                             .padding(vertical = 12.dp)
                     ) {
                         Text(
@@ -369,6 +390,119 @@ fun InboxScreen(
                 text = errorMessage!!,
                 color = MaterialTheme.colorScheme.error
             )
+        }
+    }
+}
+
+@Composable
+fun EmailDetailsScreen(
+    email: String,
+    message: EmailMessage,
+    mailService: SOGoMailService,
+    onBack: () -> Unit
+) {
+    var isLoading by remember {
+        mutableStateOf(true)
+    }
+
+    var responseSize by remember {
+        mutableStateOf<Int?>(null)
+    }
+
+    var errorMessage by remember {
+        mutableStateOf<String?>(null)
+    }
+
+    LaunchedEffect(email, message.uid) {
+        isLoading = true
+        errorMessage = null
+        responseSize = null
+
+        val result = mailService.getEmailDetails(
+            email = email,
+            uid = message.uid
+        )
+
+        result.onSuccess { response ->
+            responseSize = response.length
+        }
+
+        result.onFailure { exception ->
+            errorMessage = exception.message
+                ?: "Não foi possível carregar a mensagem."
+        }
+
+        isLoading = false
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(20.dp)
+    ) {
+        Button(
+            onClick = onBack
+        ) {
+            Text("Voltar")
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        Text(
+            text = message.subject.ifBlank {
+                "(Sem assunto)"
+            },
+            style = MaterialTheme.typography.headlineSmall
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Text(
+            text = "De: ${
+                message.senders.firstOrNull()?.email
+                    ?: "Desconhecido"
+            }"
+        )
+
+        Text(
+            text = "Data: ${message.relativeDate}"
+        )
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        HorizontalDivider()
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        when {
+            isLoading -> {
+                CircularProgressIndicator()
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Text("Carregando mensagem...")
+            }
+
+            errorMessage != null -> {
+                Text(
+                    text = errorMessage!!,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+
+            responseSize != null -> {
+                Text(
+                    text = "Mensagem recebida com sucesso!",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(
+                    text = "Resposta do servidor: $responseSize caracteres."
+                )
+            }
         }
     }
 }
