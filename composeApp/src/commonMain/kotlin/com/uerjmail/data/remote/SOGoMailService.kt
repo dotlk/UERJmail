@@ -1,0 +1,91 @@
+
+package com.uerjmail.data.remote
+
+import io.ktor.client.HttpClient
+import io.ktor.client.plugins.cookies.cookies
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.contentType
+import kotlinx.serialization.Serializable
+
+class SOGoMailService(
+    private val client: HttpClient
+) {
+
+    suspend fun getInbox(email: String): Result<String> {
+        return try {
+            val username = email.trim()
+
+            val inboxUrl =
+                "$BASE_URL/SOGo/so/$username/Mail/0/folderINBOX/view"
+
+            // Consulta os cookies aplicáveis à URL da caixa de entrada.
+            val sessionCookies = client.cookies(inboxUrl)
+
+            val csrfCookie = sessionCookies.firstOrNull {
+                it.name.equals("XSRF-TOKEN", ignoreCase = true)
+            }
+
+            if (csrfCookie == null) {
+                val cookieNames = sessionCookies.joinToString {
+                    it.name
+                }
+
+                return Result.failure(
+                    Exception(
+                        "Cookie CSRF não encontrado. Cookies disponíveis: " +
+                            if (cookieNames.isBlank()) "nenhum"
+                            else cookieNames
+                    )
+                )
+            }
+
+            val response = client.post(inboxUrl) {
+                contentType(ContentType.Application.Json)
+                header("X-XSRF-TOKEN", csrfCookie.value)
+
+                setBody(
+                    InboxRequest(
+                        sortingAttributes = SortingAttributes(
+                            sort = "arrival",
+                            asc = 0
+                        )
+                    )
+                )
+            }
+
+            val responseBody = response.bodyAsText()
+
+            if (response.status.value !in 200..299) {
+                return Result.failure(
+                    Exception(
+                        "Falha ao carregar caixa de entrada: HTTP ${response.status.value}"
+                    )
+                )
+            }
+
+            Result.success(responseBody)
+
+        } catch (exception: Exception) {
+            Result.failure(exception)
+        }
+    }
+
+    @Serializable
+    private data class InboxRequest(
+        val sortingAttributes: SortingAttributes
+    )
+
+    @Serializable
+    private data class SortingAttributes(
+        val sort: String,
+        val asc: Int
+    )
+
+    companion object {
+        private const val BASE_URL = "https://webmail.uerj.br"
+    }
+}

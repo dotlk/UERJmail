@@ -8,7 +8,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.KeyboardOptions
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -18,41 +21,79 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.uerjmail.data.remote.HttpClientFactory
 import com.uerjmail.data.remote.SOGoAuthService
-import kotlinx.coroutines.launch
+import com.uerjmail.data.remote.SOGoMailService
 
 @Composable
 fun App() {
     MaterialTheme {
-        Surface(modifier = Modifier.fillMaxSize()) {
-            LoginScreen()
+        val httpClient = remember {
+            HttpClientFactory.create()
+        }
+
+        val authService = remember {
+            SOGoAuthService(httpClient)
+        }
+
+        val mailService = remember {
+            SOGoMailService(httpClient)
+        }
+
+        var authenticatedEmail by remember {
+            mutableStateOf<String?>(null)
+        }
+
+        var displayName by remember {
+            mutableStateOf("")
+        }
+
+        DisposableEffect(httpClient) {
+            onDispose {
+                httpClient.close()
+            }
+        }
+
+        Surface(
+            modifier = Modifier.fillMaxSize()
+        ) {
+            if (authenticatedEmail == null) {
+                LoginScreen(
+                    authService = authService,
+                    onLoginSuccess = { email, name ->
+                        authenticatedEmail = email
+                        displayName = name
+                    }
+                )
+            } else {
+                InboxScreen(
+                    email = authenticatedEmail!!,
+                    displayName = displayName,
+                    mailService = mailService
+                )
+            }
         }
     }
 }
 
 @Composable
-fun LoginScreen() {
+fun LoginScreen(
+    authService: SOGoAuthService,
+    onLoginSuccess: (String, String) -> Unit
+) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var successMessage by remember { mutableStateOf<String?>(null) }
 
-    val httpClient = remember { HttpClientFactory.create() }
-    val authService = remember { SOGoAuthService(httpClient) }
     val coroutineScope = rememberCoroutineScope()
-
-    DisposableEffect(httpClient) {
-        onDispose {
-            httpClient.close()
-        }
-    }
 
     Column(
         modifier = Modifier
@@ -68,7 +109,6 @@ fun LoginScreen() {
         )
 
         Spacer(modifier = Modifier.height(8.dp))
-
         Text("Seu e-mail institucional, em um só lugar.")
 
         Spacer(modifier = Modifier.height(40.dp))
@@ -78,7 +118,6 @@ fun LoginScreen() {
             onValueChange = {
                 email = it
                 errorMessage = null
-                successMessage = null
             },
             modifier = Modifier.fillMaxWidth(),
             label = { Text("E-mail institucional") },
@@ -97,7 +136,6 @@ fun LoginScreen() {
             onValueChange = {
                 password = it
                 errorMessage = null
-                successMessage = null
             },
             modifier = Modifier.fillMaxWidth(),
             label = { Text("Senha") },
@@ -116,7 +154,6 @@ fun LoginScreen() {
                 coroutineScope.launch {
                     isLoading = true
                     errorMessage = null
-                    successMessage = null
 
                     val result = authService.login(
                         email = email.trim(),
@@ -124,7 +161,10 @@ fun LoginScreen() {
                     )
 
                     result.onSuccess { response ->
-                        successMessage = "Autenticado como ${response.cn}"
+                        onLoginSuccess(
+                            email.trim(),
+                            response.cn ?: "Usuário"
+                        )
                     }
 
                     result.onFailure { exception ->
@@ -152,20 +192,121 @@ fun LoginScreen() {
 
         if (errorMessage != null) {
             Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = errorMessage!!,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+    }
+}
 
+@Composable
+fun InboxScreen(
+    email: String,
+    displayName: String,
+    mailService: SOGoMailService
+) {
+    var rawJson by remember { mutableStateOf<String?>(null) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+    var isLoading by remember { mutableStateOf(false) }
+    var reloadKey by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(email, reloadKey) {
+        isLoading = true
+        errorMessage = null
+
+        val result = mailService.getInbox(email)
+
+        result.onSuccess {
+            rawJson = it
+        }
+
+        result.onFailure {
+            errorMessage = it.message
+                ?: "Não foi possível carregar a caixa de entrada."
+        }
+
+        isLoading = false
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(20.dp)
+    ) {
+        Text(
+            text = "UERJ Mail",
+            fontSize = 28.sp,
+            color = MaterialTheme.colorScheme.primary
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Text(
+            text = "Olá, $displayName",
+            style = MaterialTheme.typography.titleMedium
+        )
+
+        Text(
+            text = email,
+            style = MaterialTheme.typography.bodySmall
+        )
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        Button(
+            onClick = {
+                reloadKey++
+            },
+            enabled = !isLoading,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Atualizar caixa de entrada")
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        if (isLoading) {
+            CircularProgressIndicator(
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Text(
+                text = "Buscando mensagens..."
+            )
+        }
+
+        if (errorMessage != null) {
             Text(
                 text = errorMessage!!,
                 color = MaterialTheme.colorScheme.error
             )
         }
 
-        if (successMessage != null) {
-            Spacer(modifier = Modifier.height(16.dp))
-
+        if (rawJson != null) {
             Text(
-                text = successMessage!!,
-                color = MaterialTheme.colorScheme.primary
+                text = "Resposta recebida do SOGo:",
+                style = MaterialTheme.typography.titleMedium
             )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
+                SelectionContainer {
+                    Text(
+                        text = rawJson!!,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp
+                    )
+                }
+            }
         }
     }
 }
