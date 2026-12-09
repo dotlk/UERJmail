@@ -4,6 +4,7 @@ package com.uerjmail.data.remote
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.plugins.cookies.HttpCookies
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
 
@@ -13,6 +14,10 @@ object HttpClientFactory {
         return HttpClient {
             expectSuccess = false
 
+            // Gerenciamento automático de cookies da sessão
+            install(HttpCookies)
+
+            // Conversão de JSON
             install(ContentNegotiation) {
                 json(
                     Json {
@@ -23,6 +28,7 @@ object HttpClientFactory {
                 )
             }
 
+            // Limites de tempo das requisições
             install(HttpTimeout) {
                 requestTimeoutMillis = 30_000
                 connectTimeoutMillis = 15_000
