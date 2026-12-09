@@ -8,12 +8,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import kotlinx.coroutines.launch
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -21,7 +20,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.foundation.text.KeyboardOptions
@@ -30,6 +28,8 @@ import androidx.compose.ui.unit.sp
 import com.uerjmail.data.remote.HttpClientFactory
 import com.uerjmail.data.remote.SOGoAuthService
 import com.uerjmail.data.remote.SOGoMailService
+import com.uerjmail.domain.model.Inbox
+import kotlinx.coroutines.launch
 
 @Composable
 fun App() {
@@ -109,6 +109,7 @@ fun LoginScreen(
         )
 
         Spacer(modifier = Modifier.height(8.dp))
+
         Text("Seu e-mail institucional, em um só lugar.")
 
         Spacer(modifier = Modifier.height(40.dp))
@@ -192,6 +193,7 @@ fun LoginScreen(
 
         if (errorMessage != null) {
             Spacer(modifier = Modifier.height(16.dp))
+
             Text(
                 text = errorMessage!!,
                 color = MaterialTheme.colorScheme.error
@@ -206,10 +208,21 @@ fun InboxScreen(
     displayName: String,
     mailService: SOGoMailService
 ) {
-    var rawJson by remember { mutableStateOf<String?>(null) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    var isLoading by remember { mutableStateOf(false) }
-    var reloadKey by remember { mutableIntStateOf(0) }
+    var inbox by remember {
+        mutableStateOf<Inbox?>(null)
+    }
+
+    var errorMessage by remember {
+        mutableStateOf<String?>(null)
+    }
+
+    var isLoading by remember {
+        mutableStateOf(false)
+    }
+
+    var reloadKey by remember {
+        mutableIntStateOf(0)
+    }
 
     LaunchedEffect(email, reloadKey) {
         isLoading = true
@@ -217,17 +230,19 @@ fun InboxScreen(
 
         val result = mailService.getInbox(email)
 
-        result.onSuccess {
-            rawJson = it
+        result.onSuccess { loadedInbox ->
+            inbox = loadedInbox
         }
 
-        result.onFailure {
-            errorMessage = it.message
+        result.onFailure { exception ->
+            errorMessage = exception.message
                 ?: "Não foi possível carregar a caixa de entrada."
         }
 
         isLoading = false
     }
+
+    val currentInbox = inbox
 
     Column(
         modifier = Modifier
@@ -266,32 +281,23 @@ fun InboxScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        if (isLoading) {
-            CircularProgressIndicator(
-                modifier = Modifier.align(Alignment.CenterHorizontally)
+        if (currentInbox != null) {
+            Text(
+                text = "Caixa de entrada",
+                style = MaterialTheme.typography.titleLarge
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Text(
+                text = "${currentInbox.messages.size} mensagens · " +
+                        "${currentInbox.unseenCount} não lidas",
+                style = MaterialTheme.typography.bodySmall
             )
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            Text(
-                text = "Buscando mensagens..."
-            )
-        }
-
-        if (errorMessage != null) {
-            Text(
-                text = errorMessage!!,
-                color = MaterialTheme.colorScheme.error
-            )
-        }
-
-        if (rawJson != null) {
-            Text(
-                text = "Resposta recebida do SOGo:",
-                style = MaterialTheme.typography.titleMedium
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
+            HorizontalDivider()
 
             Column(
                 modifier = Modifier
@@ -299,14 +305,70 @@ fun InboxScreen(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
             ) {
-                SelectionContainer {
-                    Text(
-                        text = rawJson!!,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp
-                    )
+                currentInbox.messages.reversed().forEach { message ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp)
+                    ) {
+                        Text(
+                            text = message.subject.ifBlank {
+                                "(Sem assunto)"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (message.isRead) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            }
+                        )
+
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        Text(
+                            text = message.senders.firstOrNull()?.name
+                                ?: message.senders.firstOrNull()?.email
+                                ?: "Remetente desconhecido",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        Text(
+                            text = buildString {
+                                append(message.relativeDate)
+
+                                if (message.hasAttachment) {
+                                    append(" · Anexo")
+                                }
+
+                                if (!message.isRead) {
+                                    append(" · Não lida")
+                                }
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    HorizontalDivider()
                 }
             }
+        } else if (isLoading) {
+            CircularProgressIndicator(
+                modifier = Modifier.align(Alignment.CenterHorizontally)
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Text("Buscando mensagens...")
+        }
+
+        if (errorMessage != null) {
+            Text(
+                text = errorMessage!!,
+                color = MaterialTheme.colorScheme.error
+            )
         }
     }
 }

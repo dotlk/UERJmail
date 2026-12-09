@@ -1,0 +1,82 @@
+
+package com.uerjmail.data.parser
+
+import com.uerjmail.domain.model.EmailAddress
+import com.uerjmail.domain.model.EmailMessage
+import com.uerjmail.domain.model.EmailPriority
+import com.uerjmail.domain.model.Inbox
+import kotlinx.serialization.json.*
+
+object SOGoInboxParser {
+
+    fun parse(json: String): Inbox {
+        val root = Json.parseToJsonElement(json).jsonObject
+
+        val quotas = root.getValue("quotas").jsonObject
+        val headers = root.getValue("headers").jsonArray
+
+        require(headers.isNotEmpty()) {
+            "Resposta do SOGo sem cabeçalho."
+        }
+
+        // A posição 0 contém os nomes das colunas.
+        // Cada posição seguinte contém uma mensagem.
+        val messages = headers.drop(1).map { element ->
+            val row = element.jsonArray
+
+            require(row.size >= 13) {
+                "Formato inesperado: esperadas 13 colunas, recebidas ${row.size}."
+            }
+
+            EmailMessage(
+                uid = row[10].jsonPrimitive.long,
+                recipients = parseAddresses(row[0]),
+                hasAttachment = row[1].jsonPrimitive.int == 1,
+                isFlagged = row[2].jsonPrimitive.int == 1,
+                subject = row[3].jsonPrimitive.content,
+                senders = parseAddresses(row[4]),
+                isRead = row[5].jsonPrimitive.int == 1,
+                priority = parsePriority(row[6]),
+                relativeDate = row[7].jsonPrimitive.content,
+                size = row[8].jsonPrimitive.content,
+                flags = row[9].jsonArray.map {
+                    it.jsonPrimitive.content
+                },
+                isAnswered = row[11].jsonPrimitive.int == 1,
+                isForwarded = row[12].jsonPrimitive.int == 1
+            )
+        }
+
+        return Inbox(
+            maxQuota = quotas.getValue("maxQuota").jsonPrimitive.content.toLong(),
+            usedSpace = quotas.getValue("usedSpace").jsonPrimitive.content.toLong(),
+            messages = messages,
+            threaded = root.getValue("threaded").jsonPrimitive.int == 1,
+            syncToken = root.getValue("syncToken").jsonPrimitive.content,
+            unseenCount = root.getValue("unseenCount").jsonPrimitive.int,
+            uids = root.getValue("uids").jsonArray.map {
+                it.jsonPrimitive.long
+            }
+        )
+    }
+
+    private fun parseAddresses(element: JsonElement): List<EmailAddress> {
+        return element.jsonArray.map { addressElement ->
+            val address = addressElement.jsonObject
+
+            EmailAddress(
+                name = address["name"]?.jsonPrimitive?.content,
+                email = address.getValue("email").jsonPrimitive.content
+            )
+        }
+    }
+
+    private fun parsePriority(element: JsonElement): EmailPriority? {
+        if (element !is JsonObject) return null
+
+        return EmailPriority(
+            name = element.getValue("name").jsonPrimitive.content,
+            level = element.getValue("level").jsonPrimitive.int
+        )
+    }
+}

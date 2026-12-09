@@ -1,6 +1,8 @@
 
 package com.uerjmail.data.remote
 
+import com.uerjmail.data.parser.SOGoInboxParser
+import com.uerjmail.domain.model.Inbox
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.cookies.cookies
 import io.ktor.client.request.header
@@ -15,14 +17,13 @@ class SOGoMailService(
     private val client: HttpClient
 ) {
 
-    suspend fun getInbox(email: String): Result<String> {
+    suspend fun getInbox(email: String): Result<Inbox> {
         return try {
             val username = email.trim()
 
             val inboxUrl =
                 "$BASE_URL/SOGo/so/$username/Mail/0/folderINBOX/view"
 
-            // Consulta os cookies aplicáveis à URL da caixa de entrada.
             val sessionCookies = client.cookies(inboxUrl)
 
             val csrfCookie = sessionCookies.firstOrNull {
@@ -67,7 +68,9 @@ class SOGoMailService(
                 )
             }
 
-            Result.success(responseBody)
+            val inbox = SOGoInboxParser.parse(responseBody)
+
+            Result.success(inbox)
 
         } catch (exception: Exception) {
             Result.failure(exception)
