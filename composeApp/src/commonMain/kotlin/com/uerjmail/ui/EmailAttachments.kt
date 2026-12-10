@@ -30,6 +30,7 @@ fun EmailAttachments(
     if (attachments.isEmpty()) return
 
     val scope = rememberCoroutineScope()
+    val attachmentOpener = rememberAttachmentOpener()
 
     var downloadingFilename by remember {
         mutableStateOf<String?>(null)
@@ -92,19 +93,29 @@ fun EmailAttachments(
                             downloadingFilename = filename
                             statusMessage = null
 
-                            val result = mailService.downloadAttachment(attachment)
+                            try {
+                                val result = attachmentOpener(
+                                    attachment,
+                                    mailService
+                                )
 
-                            result.onSuccess { bytes ->
+                                result.onSuccess {
+                                    statusMessage =
+                                        "$filename salvo em Downloads."
+                                }
+
+                                result.onFailure { exception ->
+                                    statusMessage =
+                                        exception.message
+                                            ?: "Falha ao baixar anexo."
+                                }
+                            } catch (exception: Exception) {
                                 statusMessage =
-                                    "$filename baixado: ${bytes.size} bytes."
+                                    exception.message
+                                        ?: "Falha ao baixar anexo."
+                            } finally {
+                                downloadingFilename = null
                             }
-
-                            result.onFailure { exception ->
-                                statusMessage =
-                                    exception.message ?: "Falha ao baixar anexo."
-                            }
-
-                            downloadingFilename = null
                         }
                     }
                     .padding(vertical = 8.dp),
@@ -168,7 +179,7 @@ fun EmailAttachments(
             Text(
                 text = it,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (it.contains("baixado")) {
+                color = if (it.contains("salvo")) {
                     MaterialTheme.colorScheme.primary
                 } else {
                     MaterialTheme.colorScheme.error
