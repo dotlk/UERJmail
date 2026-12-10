@@ -1,26 +1,42 @@
 
 package com.uerjmail.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.uerjmail.data.remote.SOGoMailService
 import com.uerjmail.domain.model.EmailPart
+import kotlinx.coroutines.launch
 
 @Composable
 fun EmailAttachments(
     attachments: List<EmailPart>,
+    email: String,
+    mailService: SOGoMailService,
     modifier: Modifier = Modifier
 ) {
     if (attachments.isEmpty()) return
+
+    val scope = rememberCoroutineScope()
+
+    var downloadingFilename by remember {
+        mutableStateOf<String?>(null)
+    }
+
+    var statusMessage by remember {
+        mutableStateOf<String?>(null)
+    }
 
     Column(
         modifier = modifier
@@ -36,27 +52,61 @@ fun EmailAttachments(
         )
 
         attachments.forEach { attachment ->
+            val filename = attachment.filename ?: "Arquivo sem nome"
+            val isDownloading = downloadingFilename == filename
+
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = downloadingFilename == null) {
+                        scope.launch {
+                            downloadingFilename = filename
+                            statusMessage = null
+
+                            val result = mailService.downloadAttachment(attachment)
+
+                            result.onSuccess { bytes ->
+                                statusMessage =
+                                    "$filename baixado: ${bytes.size} bytes."
+                            }
+
+                            result.onFailure { exception ->
+                                statusMessage =
+                                    exception.message ?: "Falha ao baixar anexo."
+                            }
+
+                            downloadingFilename = null
+                        }
+                    }
+                    .padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = "📎",
-                    style = MaterialTheme.typography.titleLarge
-                )
+                if (isDownloading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.padding(4.dp),
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Text(
+                        text = "📎",
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                }
 
                 Column(
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        text = attachment.filename ?: "Arquivo sem nome",
+                        text = filename,
                         style = MaterialTheme.typography.bodyMedium
                     )
 
                     val details = listOfNotNull(
                         attachment.contentType,
-                        attachment.size?.takeIf { it.isNotBlank() }?.let { "$it bytes" }
+                        attachment.size
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { "$it bytes" }
                     ).joinToString(" · ")
 
                     if (details.isNotBlank()) {
@@ -66,8 +116,27 @@ fun EmailAttachments(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+
+                    if (isDownloading) {
+                        Text(
+                            text = "Baixando...",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                 }
             }
+        }
+
+        statusMessage?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (it.contains("baixado")) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.error
+                }
+            )
         }
 
         HorizontalDivider()

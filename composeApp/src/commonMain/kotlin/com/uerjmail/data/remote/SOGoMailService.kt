@@ -13,6 +13,7 @@ import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
+import io.ktor.client.call.body
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import kotlinx.serialization.Serializable
@@ -67,9 +68,7 @@ class SOGoMailService(
                 )
             }
 
-            val inbox = SOGoInboxParser.parse(responseBody)
-
-            Result.success(inbox)
+            Result.success(SOGoInboxParser.parse(responseBody))
         } catch (exception: Exception) {
             Result.failure(exception)
         }
@@ -81,7 +80,6 @@ class SOGoMailService(
     ): Result<EmailDetails> {
         return try {
             val username = email.trim()
-
             val emailUrl =
                 "$BASE_URL/SOGo/so/$username/Mail/0/folderINBOX/$uid/view"
 
@@ -111,43 +109,58 @@ class SOGoMailService(
                 )
             }
 
-            val emailDetails = SOGoEmailParser.parse(responseBody)
-
-            println("MIME_DEBUG_BEGIN")
-            println(describeParts(emailDetails.parts))
-            println("MIME_DEBUG_END")
-
-            Result.success(emailDetails)
+            Result.success(SOGoEmailParser.parse(responseBody))
         } catch (exception: Exception) {
             Result.failure(exception)
         }
     }
 
-    private fun describeParts(part: EmailPart?, level: Int = 0): String {
-        if (part == null) return "Árvore MIME vazia"
+    suspend fun downloadAttachment(
+        attachment: EmailPart
+    ): Result<ByteArray> {
+        return try {
+            val rawUrl = attachment.downloadUrl?.trim()
 
-        val indent = "  ".repeat(level)
+            if (rawUrl.isNullOrBlank()) {
+                return Result.failure(
+                    Exception("O anexo não possui uma URL de download.")
+                )
+            }
 
-        val current = buildString {
-            append(indent)
-            append("Parte:")
-            append(" type=${part.type}")
-            append(" contentType=${part.contentType}")
-            append(" filename=${part.filename}")
-            append(" size=${part.size}")
-            append(" extension=${part.extension}")
-            append(" hasDownloadUrl=${!part.downloadUrl.isNullOrBlank()}")
-            append(" hasViewUrl=${!part.viewUrl.isNullOrBlank()}")
-            append(" preferredPart=${part.preferredPart}")
-            append(" children=${part.children.size}")
+            val attachmentUrl = when {
+                rawUrl.startsWith("$BASE_URL/") -> rawUrl
+                rawUrl.startsWith("/") -> "$BASE_URL$rawUrl"
+                rawUrl.startsWith("http://", ignoreCase = true) ||
+                    rawUrl.startsWith("https://", ignoreCase = true) -> {
+                    return Result.failure(
+                        Exception("URL externa de anexo não permitida.")
+                    )
+                }
+                else -> "$BASE_URL/$rawUrl"
+            }
+
+            val csrfCookie = client.cookies(attachmentUrl).firstOrNull {
+                it.name.equals("XSRF-TOKEN", ignoreCase = true)
+            }
+
+            val response = client.get(attachmentUrl) {
+                if (csrfCookie != null) {
+                    header("X-XSRF-TOKEN", csrfCookie.value)
+                }
+            }
+
+            if (response.status.value !in 200..299) {
+                return Result.failure(
+                    Exception(
+                        "Falha ao baixar anexo: HTTP ${response.status.value}"
+                    )
+                )
+            }
+
+            Result.success(response.body<ByteArray>())
+        } catch (exception: Exception) {
+            Result.failure(exception)
         }
-
-        return listOf(
-            current,
-            *part.children.map {
-                describeParts(it, level + 1)
-            }.toTypedArray()
-        ).joinToString("\n")
     }
 
     @Serializable

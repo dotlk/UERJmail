@@ -553,6 +553,8 @@ fun EmailDetailsScreen(
 
                 EmailAttachments(
                     attachments = attachments,
+                    email = email,
+                    mailService = mailService,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
