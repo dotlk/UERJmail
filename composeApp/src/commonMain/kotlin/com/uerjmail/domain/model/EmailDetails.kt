@@ -24,4 +24,20 @@ data class EmailPart(
     val viewUrl: String? = null,
     val preferredPart: String? = null,
     val children: List<EmailPart> = emptyList()
-)
+) {
+    fun findAttachments(): List<EmailPart> {
+        val currentIsAttachment =
+            !filename.isNullOrBlank() &&
+            !downloadUrl.isNullOrBlank()
+
+        return buildList {
+            if (currentIsAttachment) {
+                add(this@EmailPart)
+            }
+
+            children.forEach { child ->
+                addAll(child.findAttachments())
+            }
+        }
+    }
+}

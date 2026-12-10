@@ -4,6 +4,7 @@ package com.uerjmail.data.remote
 import com.uerjmail.data.parser.SOGoEmailParser
 import com.uerjmail.data.parser.SOGoInboxParser
 import com.uerjmail.domain.model.EmailDetails
+import com.uerjmail.domain.model.EmailPart
 import com.uerjmail.domain.model.Inbox
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.cookies.cookies
@@ -112,10 +113,41 @@ class SOGoMailService(
 
             val emailDetails = SOGoEmailParser.parse(responseBody)
 
+            println("MIME_DEBUG_BEGIN")
+            println(describeParts(emailDetails.parts))
+            println("MIME_DEBUG_END")
+
             Result.success(emailDetails)
         } catch (exception: Exception) {
             Result.failure(exception)
         }
+    }
+
+    private fun describeParts(part: EmailPart?, level: Int = 0): String {
+        if (part == null) return "Árvore MIME vazia"
+
+        val indent = "  ".repeat(level)
+
+        val current = buildString {
+            append(indent)
+            append("Parte:")
+            append(" type=${part.type}")
+            append(" contentType=${part.contentType}")
+            append(" filename=${part.filename}")
+            append(" size=${part.size}")
+            append(" extension=${part.extension}")
+            append(" hasDownloadUrl=${!part.downloadUrl.isNullOrBlank()}")
+            append(" hasViewUrl=${!part.viewUrl.isNullOrBlank()}")
+            append(" preferredPart=${part.preferredPart}")
+            append(" children=${part.children.size}")
+        }
+
+        return listOf(
+            current,
+            *part.children.map {
+                describeParts(it, level + 1)
+            }.toTypedArray()
+        ).joinToString("\n")
     }
 
     @Serializable

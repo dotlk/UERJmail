@@ -32,6 +32,7 @@ import com.uerjmail.data.remote.SOGoAuthService
 import com.uerjmail.data.remote.SOGoMailService
 import com.uerjmail.domain.model.EmailMessage
 import com.uerjmail.domain.model.Inbox
+import com.uerjmail.ui.EmailAttachments
 import com.uerjmail.ui.HtmlEmailViewer
 import kotlinx.coroutines.launch
 
@@ -443,6 +444,10 @@ fun EmailDetailsScreen(
         EmailBodySelector.select(details?.parts)
     }
 
+    val attachments = remember(details?.parts) {
+        details?.parts?.findAttachments().orEmpty()
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -545,6 +550,11 @@ fun EmailDetailsScreen(
                         color = MaterialTheme.colorScheme.error
                     )
                 }
+
+                EmailAttachments(
+                    attachments = attachments,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }

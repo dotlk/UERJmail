@@ -60,9 +60,11 @@ object SOGoEmailParser {
 
         val contentElement = obj["content"]
 
-        val children = (contentElement as? JsonArray)?.map {
-            parsePart(it)
-        } ?: emptyList()
+        val children = when (contentElement) {
+            is JsonArray -> contentElement.map { parsePart(it) }
+            is JsonObject -> listOf(parsePart(contentElement))
+            else -> emptyList()
+        }
 
         val textContent = if (
             contentElement is JsonPrimitive &&
@@ -74,23 +76,15 @@ object SOGoEmailParser {
         }
 
         return EmailPart(
-            contentType = obj.stringValue("contentType")
-                .ifBlank { null },
-            type = obj.stringValue("type")
-                .ifBlank { null },
+            contentType = obj.stringValue("contentType").ifBlank { null },
+            type = obj.stringValue("type").ifBlank { null },
             content = textContent,
-            filename = obj.stringValue("filename")
-                .ifBlank { null },
-            size = obj.stringValue("size")
-                .ifBlank { null },
-            extension = obj.stringValue("extension")
-                .ifBlank { null },
-            downloadUrl = obj.stringValue("downloadURL")
-                .ifBlank { null },
-            viewUrl = obj.stringValue("viewURL")
-                .ifBlank { null },
-            preferredPart = obj.stringValue("preferredPart")
-                .ifBlank { null },
+            filename = obj.stringValue("filename").ifBlank { null },
+            size = obj.stringValue("size").ifBlank { null },
+            extension = obj.stringValue("extension").ifBlank { null },
+            downloadUrl = obj.stringValue("downloadURL").ifBlank { null },
+            viewUrl = obj.stringValue("viewURL").ifBlank { null },
+            preferredPart = obj.stringValue("preferredPart").ifBlank { null },
             children = children
         )
     }
