@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -55,6 +56,34 @@ fun EmailAttachments(
             val filename = attachment.filename ?: "Arquivo sem nome"
             val isDownloading = downloadingFilename == filename
 
+            val contentType = attachment.contentType
+                ?.substringBefore(";")
+                ?.trim()
+                ?.lowercase()
+                .orEmpty()
+
+            val extension = filename
+                .substringAfterLast('.', "")
+                .lowercase()
+
+            val icon = when {
+                contentType.startsWith("image/") ||
+                    extension in setOf(
+                        "png", "jpg", "jpeg", "gif",
+                        "webp", "bmp", "svg"
+                    ) -> AttachmentIcons.Image
+
+                contentType == "application/pdf" ||
+                    extension == "pdf" -> AttachmentIcons.Pdf
+
+                contentType.startsWith("text/") ||
+                    extension in setOf(
+                        "txt", "md", "csv", "log"
+                    ) -> AttachmentIcons.Document
+
+                else -> AttachmentIcons.Paperclip
+            }
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -88,9 +117,10 @@ fun EmailAttachments(
                         strokeWidth = 2.dp
                     )
                 } else {
-                    Text(
-                        text = "📎",
-                        style = MaterialTheme.typography.titleLarge
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
@@ -123,6 +153,13 @@ fun EmailAttachments(
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
+                }
+
+                if (contentType.startsWith("image/")) {
+                    AttachmentImagePreview(
+                        attachment = attachment,
+                        mailService = mailService
+                    )
                 }
             }
         }
