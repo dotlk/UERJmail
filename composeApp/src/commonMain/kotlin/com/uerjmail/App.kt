@@ -32,6 +32,7 @@ import com.uerjmail.data.remote.SOGoAuthService
 import com.uerjmail.data.remote.SOGoMailService
 import com.uerjmail.domain.model.EmailMessage
 import com.uerjmail.domain.model.Inbox
+import com.uerjmail.ui.HtmlEmailViewer
 import kotlinx.coroutines.launch
 
 @Composable
@@ -521,10 +522,23 @@ fun EmailDetailsScreen(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    Text(
-                        text = body.content,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
+                    if (body.contentType.startsWith(
+                            "text/html",
+                            ignoreCase = true
+                        )
+                    ) {
+                        HtmlEmailViewer(
+                            html = body.content,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(500.dp)
+                        )
+                    } else {
+                        Text(
+                            text = body.content,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
                 } else {
                     Text(
                         text = "Não foi possível identificar o corpo da mensagem.",

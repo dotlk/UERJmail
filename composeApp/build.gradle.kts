@@ -34,7 +34,6 @@ kotlin {
             implementation(compose.ui)
             implementation(compose.components.resources)
 
-            // Ktor - HTTP multiplataforma
             implementation(libs.ktor.client.core)
             implementation(libs.ktor.client.content.negotiation)
             implementation(libs.ktor.serialization.kotlinx.json)
