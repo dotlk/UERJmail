@@ -1,7 +1,9 @@
 
 package com.uerjmail.data.remote
 
+import com.uerjmail.data.parser.SOGoEmailParser
 import com.uerjmail.data.parser.SOGoInboxParser
+import com.uerjmail.domain.model.EmailDetails
 import com.uerjmail.domain.model.Inbox
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.cookies.cookies
@@ -17,7 +19,6 @@ import kotlinx.serialization.Serializable
 class SOGoMailService(
     private val client: HttpClient
 ) {
-
     suspend fun getInbox(email: String): Result<Inbox> {
         return try {
             val username = email.trim()
@@ -66,8 +67,8 @@ class SOGoMailService(
             }
 
             val inbox = SOGoInboxParser.parse(responseBody)
-            Result.success(inbox)
 
+            Result.success(inbox)
         } catch (exception: Exception) {
             Result.failure(exception)
         }
@@ -76,7 +77,7 @@ class SOGoMailService(
     suspend fun getEmailDetails(
         email: String,
         uid: Long
-    ): Result<String> {
+    ): Result<EmailDetails> {
         return try {
             val username = email.trim()
 
@@ -109,8 +110,9 @@ class SOGoMailService(
                 )
             }
 
-            Result.success(responseBody)
+            val emailDetails = SOGoEmailParser.parse(responseBody)
 
+            Result.success(emailDetails)
         } catch (exception: Exception) {
             Result.failure(exception)
         }

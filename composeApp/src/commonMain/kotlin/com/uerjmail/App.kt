@@ -26,6 +26,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.uerjmail.data.parser.EmailBodySelector
 import com.uerjmail.data.remote.HttpClientFactory
 import com.uerjmail.data.remote.SOGoAuthService
 import com.uerjmail.data.remote.SOGoMailService
@@ -405,8 +406,8 @@ fun EmailDetailsScreen(
         mutableStateOf(true)
     }
 
-    var responseSize by remember {
-        mutableStateOf<Int?>(null)
+    var emailDetails by remember {
+        mutableStateOf<com.uerjmail.domain.model.EmailDetails?>(null)
     }
 
     var errorMessage by remember {
@@ -416,15 +417,15 @@ fun EmailDetailsScreen(
     LaunchedEffect(email, message.uid) {
         isLoading = true
         errorMessage = null
-        responseSize = null
+        emailDetails = null
 
         val result = mailService.getEmailDetails(
             email = email,
             uid = message.uid
         )
 
-        result.onSuccess { response ->
-            responseSize = response.length
+        result.onSuccess { details ->
+            emailDetails = details
         }
 
         result.onFailure { exception ->
@@ -435,44 +436,65 @@ fun EmailDetailsScreen(
         isLoading = false
     }
 
+    val details = emailDetails
+
+    val body = remember(details?.parts) {
+        EmailBodySelector.select(details?.parts)
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(20.dp)
     ) {
-        Button(
-            onClick = onBack
-        ) {
+        Button(onClick = onBack) {
             Text("Voltar")
         }
 
         Spacer(modifier = Modifier.height(24.dp))
 
         Text(
-            text = message.subject.ifBlank {
-                "(Sem assunto)"
-            },
+            text = details?.subject?.ifBlank { "(Sem assunto)" }
+                ?: message.subject.ifBlank { "(Sem assunto)" },
             style = MaterialTheme.typography.headlineSmall
         )
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        Text(
-            text = "De: ${
-                message.senders.firstOrNull()?.email
-                    ?: "Desconhecido"
-            }"
-        )
+        if (details != null) {
+            Text(
+                text = "De: ${
+                    details.from.firstOrNull()?.name
+                        ?: details.from.firstOrNull()?.email
+                        ?: "Desconhecido"
+                }"
+            )
 
-        Text(
-            text = "Data: ${message.relativeDate}"
-        )
+            Text(
+                text = "Para: ${
+                    details.to.joinToString { it.email }
+                        .ifBlank { "Não informado" }
+                }"
+            )
 
-        Spacer(modifier = Modifier.height(24.dp))
+            Text("Data: ${details.date}")
+        } else {
+            Text(
+                text = "De: ${
+                    message.senders.firstOrNull()?.email
+                        ?: "Desconhecido"
+                }"
+            )
+
+            Text("Data: ${message.relativeDate}")
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
 
         HorizontalDivider()
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         when {
             isLoading -> {
@@ -490,18 +512,25 @@ fun EmailDetailsScreen(
                 )
             }
 
-            responseSize != null -> {
-                Text(
-                    text = "Mensagem recebida com sucesso!",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
+            details != null -> {
+                if (body != null) {
+                    Text(
+                        text = "Corpo da mensagem (${body.contentType})",
+                        style = MaterialTheme.typography.titleMedium
+                    )
 
-                Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
 
-                Text(
-                    text = "Resposta do servidor: $responseSize caracteres."
-                )
+                    Text(
+                        text = body.content,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                } else {
+                    Text(
+                        text = "Não foi possível identificar o corpo da mensagem.",
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             }
         }
     }
