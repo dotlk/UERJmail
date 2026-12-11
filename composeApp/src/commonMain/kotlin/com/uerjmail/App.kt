@@ -33,6 +33,7 @@ import com.uerjmail.data.remote.SOGoMailService
 import com.uerjmail.domain.model.EmailMessage
 import com.uerjmail.domain.model.Inbox
 import com.uerjmail.ui.EmailAttachments
+import com.uerjmail.ui.ExternalImageLoader
 import com.uerjmail.ui.HtmlEmailViewer
 import kotlinx.coroutines.launch
 
@@ -454,16 +455,25 @@ fun EmailDetailsScreen(
     }
 
     LaunchedEffect(body?.content, body?.contentType, details?.parts) {
-        renderedHtml = body?.content
+        renderedHtml = null
 
-        if (
-            body != null &&
+        if (body == null) {
+            return@LaunchedEffect
+        }
+
+        renderedHtml = if (
             body.contentType.startsWith("text/html", ignoreCase = true)
         ) {
-            renderedHtml = mailService.embedInlineImages(
+            val htmlWithInlineImages = mailService.embedInlineImages(
                 html = body.content,
                 parts = details?.parts
             )
+
+            ExternalImageLoader.enableExternalImages(
+                htmlWithInlineImages
+            )
+        } else {
+            body.content
         }
     }
 
@@ -551,10 +561,20 @@ fun EmailDetailsScreen(
                             ignoreCase = true
                         )
                     ) {
-                        HtmlEmailViewer(
-                            html = renderedHtml ?: body.content,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        val html = renderedHtml
+
+                        if (html != null) {
+                            HtmlEmailViewer(
+                                html = html,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else {
+                            CircularProgressIndicator()
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            Text("Preparando conteúdo do e-mail...")
+                        }
                     } else {
                         Text(
                             text = body.content,
