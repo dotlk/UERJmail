@@ -416,10 +416,15 @@ fun EmailDetailsScreen(
         mutableStateOf<String?>(null)
     }
 
+    var renderedHtml by remember {
+        mutableStateOf<String?>(null)
+    }
+
     LaunchedEffect(email, message.uid) {
         isLoading = true
         errorMessage = null
         emailDetails = null
+        renderedHtml = null
 
         val result = mailService.getEmailDetails(
             email = email,
@@ -446,6 +451,20 @@ fun EmailDetailsScreen(
 
     val attachments = remember(details?.parts) {
         details?.parts?.findAttachments().orEmpty()
+    }
+
+    LaunchedEffect(body?.content, body?.contentType, details?.parts) {
+        renderedHtml = body?.content
+
+        if (
+            body != null &&
+            body.contentType.startsWith("text/html", ignoreCase = true)
+        ) {
+            renderedHtml = mailService.embedInlineImages(
+                html = body.content,
+                parts = details?.parts
+            )
+        }
     }
 
     Column(
@@ -533,10 +552,8 @@ fun EmailDetailsScreen(
                         )
                     ) {
                         HtmlEmailViewer(
-                            html = body.content,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(500.dp)
+                            html = renderedHtml ?: body.content,
+                            modifier = Modifier.fillMaxWidth()
                         )
                     } else {
                         Text(

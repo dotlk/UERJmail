@@ -26,9 +26,20 @@ data class EmailPart(
     val children: List<EmailPart> = emptyList()
 ) {
     fun findAttachments(): List<EmailPart> {
+        val fileNameOnly = filename
+            ?.substringAfterLast('/')
+            ?.substringAfterLast('\\')
+            ?.trim()
+            .orEmpty()
+
+        val isSyntheticBodyPart =
+            fileNameOnly.startsWith("untitled", ignoreCase = true) &&
+                contentType?.startsWith("text/", ignoreCase = true) == true
+
         val currentIsAttachment =
-            !filename.isNullOrBlank() &&
-            !downloadUrl.isNullOrBlank()
+            !isSyntheticBodyPart &&
+                fileNameOnly.isNotBlank() &&
+                !downloadUrl.isNullOrBlank()
 
         return buildList {
             if (currentIsAttachment) {

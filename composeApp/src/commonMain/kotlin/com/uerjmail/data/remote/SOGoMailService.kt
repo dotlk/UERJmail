@@ -17,6 +17,8 @@ import io.ktor.client.call.body
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import kotlinx.serialization.Serializable
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
 
 class SOGoMailService(
     private val client: HttpClient
@@ -160,6 +162,111 @@ class SOGoMailService(
             Result.success(response.body<ByteArray>())
         } catch (exception: Exception) {
             Result.failure(exception)
+        }
+    }
+
+    @OptIn(ExperimentalEncodingApi::class)
+    suspend fun embedInlineImages(
+        html: String,
+        parts: EmailPart?
+    ): String {
+        if (parts == null || html.isBlank()) return html
+
+        val imageParts = flattenParts(parts).filter {
+            it.contentType?.startsWith(
+                "image/",
+                ignoreCase = true
+            ) == true && !it.viewUrl.isNullOrBlank()
+        }
+
+        if (imageParts.isEmpty()) return html
+
+        val imagesByKey = mutableMapOf<String, String>()
+
+        for (part in imageParts) {
+            try {
+                val rawUrl = part.viewUrl?.trim() ?: continue
+                val imageUrl = resolveSogoUrl(rawUrl) ?: continue
+
+                val csrfCookie = client.cookies(imageUrl).firstOrNull {
+                    it.name.equals("XSRF-TOKEN", ignoreCase = true)
+                }
+
+                val response = client.get(imageUrl) {
+                    if (csrfCookie != null) {
+                        header("X-XSRF-TOKEN", csrfCookie.value)
+                    }
+                }
+
+                if (response.status.value !in 200..299) {
+                    println(
+                        "INLINE_IMAGE_ERROR HTTP=${response.status.value}"
+                    )
+                    continue
+                }
+
+                val bytes = response.body<ByteArray>()
+                val mimeType = part.contentType ?: continue
+                val base64 = Base64.encode(bytes)
+
+                val dataUri = "data:$mimeType;base64,$base64"
+                val key = resourceKey(rawUrl)
+
+                if (key.isNotBlank()) {
+                    imagesByKey[key] = dataUri
+                    println("INLINE_IMAGE_LOADED=$key")
+                }
+            } catch (exception: Exception) {
+                println(
+                    "INLINE_IMAGE_ERROR=${exception.message}"
+                )
+            }
+        }
+
+        if (imagesByKey.isEmpty()) return html
+
+        val imageRegex = Regex(
+            """(?i)(<img\b[^>]*\bsrc\s*=\s*)(['"])(.*?)\2"""
+        )
+
+        return imageRegex.replace(html) { match ->
+            val originalUrl = match.groupValues[3]
+            val key = resourceKey(originalUrl)
+            val dataUri = imagesByKey[key]
+
+            if (dataUri != null) {
+                match.groupValues[1] +
+                    match.groupValues[2] +
+                    dataUri +
+                    match.groupValues[2]
+            } else {
+                match.value
+            }
+        }
+    }
+
+    private fun flattenParts(part: EmailPart): List<EmailPart> {
+        return listOf(part) + part.children.flatMap {
+            flattenParts(it)
+        }
+    }
+
+    private fun resourceKey(rawUrl: String): String {
+        val filename = rawUrl
+            .substringBefore('?')
+            .substringBefore('#')
+            .substringAfterLast('/')
+
+        return filename
+            .substringBeforeLast('.', missingDelimiterValue = filename)
+            .lowercase()
+    }
+
+    private fun resolveSogoUrl(rawUrl: String): String? {
+        return when {
+            rawUrl.startsWith("$BASE_URL/") -> rawUrl
+            rawUrl.startsWith("/") -> "$BASE_URL$rawUrl"
+            else -> null
         }
     }
 
