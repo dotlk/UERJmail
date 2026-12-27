@@ -300,6 +300,8 @@ fun InboxScreen(
     val favoriteErrors = remember {
         mutableStateMapOf<Triple<String, MailFolder, Long>, String>()
     }
+    var isDeletingMessage by remember { mutableStateOf(false) }
+    var deleteErrorMessage by remember { mutableStateOf<String?>(null) }
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val coroutineScope = rememberCoroutineScope()
@@ -372,6 +374,50 @@ fun InboxScreen(
         }
     }
 
+    fun deleteOpenMessage(message: EmailMessage, folder: MailFolder) {
+        if (isDeletingMessage) return
+
+        isDeletingMessage = true
+        deleteErrorMessage = null
+        coroutineScope.launch {
+            try {
+                val result = mailService.deleteMessage(
+                    email = email,
+                    uid = message.uid,
+                    folder = folder
+                )
+
+                result.onSuccess {
+                    savedMessages = savedMessages?.filterNot { favorite ->
+                        favorite.sourceFolder == folder && favorite.message.uid == message.uid
+                    }
+                    if (selectedFolder == folder) {
+                        inbox = inbox?.copy(
+                            messages = inbox?.messages.orEmpty().filterNot { it.uid == message.uid }
+                        )
+                    }
+                    if (selectedFolder == folder && selectedMessage?.uid == message.uid) {
+                        selectedMessage = null
+                    }
+                    reloadKey++
+                }
+                result.onFailure { exception ->
+                    if (selectedFolder == folder && selectedMessage?.uid == message.uid) {
+                        deleteErrorMessage = exception.message
+                            ?: "Não foi possível excluir a mensagem."
+                    }
+                }
+            } catch (exception: Exception) {
+                if (selectedFolder == folder && selectedMessage?.uid == message.uid) {
+                    deleteErrorMessage = exception.message
+                        ?: "Não foi possível excluir a mensagem."
+                }
+            } finally {
+                isDeletingMessage = false
+            }
+        }
+    }
+
     val folderLoadKey = if (showSaved) "saved" else selectedFolder.name
     LaunchedEffect(email, folderLoadKey, showSaved, reloadKey) {
         isLoading = true
@@ -409,6 +455,11 @@ fun InboxScreen(
             favoriteErrorMessage = favoriteErrors[favoriteKey],
             onToggleFavorite = {
                 toggleMessageFavorite(openMessage, selectedFolder)
+            },
+            isDeleteLoading = isDeletingMessage,
+            deleteErrorMessage = deleteErrorMessage,
+            onDeleteMessage = {
+                deleteOpenMessage(openMessage, selectedFolder)
             },
             onBack = {
                 selectedMessage = null
@@ -468,7 +519,7 @@ fun InboxScreen(
                                 onDismissRequest = { appearanceMenuExpanded = false }
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text("Seguir tema do dispositivo") },
+                                    text = { Text("Tema do dispositivo") },
                                     leadingIcon = {
                                         androidx.compose.material3.Icon(
                                             appearanceIcons.getValue("system"),
@@ -687,6 +738,7 @@ fun InboxScreen(
                                     .clickable {
                                         selectedFolder = messageFolder
                                         selectedMessage = message
+                                        deleteErrorMessage = null
                                     },
                                 shape = MaterialTheme.shapes.large,
                                 border = androidx.compose.foundation.BorderStroke(
@@ -959,6 +1011,9 @@ fun EmailDetailsScreen(
     isFavoriteLoading: Boolean,
     favoriteErrorMessage: String?,
     onToggleFavorite: () -> Unit,
+    isDeleteLoading: Boolean,
+    deleteErrorMessage: String?,
+    onDeleteMessage: () -> Unit,
     onBack: () -> Unit
 ) {
     var isLoading by remember {
@@ -1073,6 +1128,10 @@ fun EmailDetailsScreen(
         isFavoriteLoading = isFavoriteLoading,
         favoriteErrorMessage = favoriteErrorMessage,
         onToggleFavorite = onToggleFavorite,
+        isInTrash = folder == MailFolder.Trash,
+        isDeleteLoading = isDeleteLoading,
+        deleteErrorMessage = deleteErrorMessage,
+        onDeleteMessage = onDeleteMessage,
         attachments = attachments,
         email = email,
         mailService = mailService,

@@ -203,6 +203,36 @@ class SOGoMailService(
         }
     }
 
+    suspend fun deleteMessage(
+        email: String,
+        uid: Long,
+        folder: MailFolder
+    ): Result<Unit> {
+        return try {
+            val deleteUrl =
+                "$BASE_URL/SOGo/so/${email.trim()}/Mail/0/${folder.routeName}/batchDelete"
+            val csrfCookie = client.cookies(deleteUrl).firstOrNull {
+                it.name.equals("XSRF-TOKEN", ignoreCase = true)
+            } ?: return Result.failure(Exception("Cookie CSRF não encontrado."))
+
+            val response = client.post(deleteUrl) {
+                contentType(ContentType.Application.Json)
+                header("X-XSRF-TOKEN", csrfCookie.value)
+                setBody(BatchDeleteRequest(uids = listOf(uid)))
+            }
+
+            if (response.status.value !in 200..299) {
+                Result.failure(
+                    Exception("Falha ao excluir mensagem: HTTP ${response.status.value}")
+                )
+            } else {
+                Result.success(Unit)
+            }
+        } catch (exception: Exception) {
+            Result.failure(exception)
+        }
+    }
+
     suspend fun downloadAttachment(
         attachment: EmailPart
     ): Result<ByteArray> {
@@ -372,6 +402,11 @@ class SOGoMailService(
     private data class InboxRequest(
         val sortingAttributes: SortingAttributes,
         val flaggedOnly: Int? = null
+    )
+
+    @Serializable
+    private data class BatchDeleteRequest(
+        val uids: List<Long>
     )
 
     @Serializable

@@ -49,6 +49,10 @@ fun EmailMessageScreen(
     isFavoriteLoading: Boolean,
     favoriteErrorMessage: String?,
     onToggleFavorite: () -> Unit,
+    isInTrash: Boolean,
+    isDeleteLoading: Boolean,
+    deleteErrorMessage: String?,
+    onDeleteMessage: () -> Unit,
     attachments: List<EmailPart>,
     email: String,
     mailService: SOGoMailService,
@@ -133,9 +137,22 @@ fun EmailMessageScreen(
                         isLoading = isFavoriteLoading,
                         onClick = onToggleFavorite
                     )
+                    DeleteMessageButton(
+                        isInTrash = isInTrash,
+                        isLoading = isDeleteLoading,
+                        onConfirmDelete = onDeleteMessage
+                    )
                 }
 
                 favoriteErrorMessage?.let { error ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                deleteErrorMessage?.let { error ->
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = error,
