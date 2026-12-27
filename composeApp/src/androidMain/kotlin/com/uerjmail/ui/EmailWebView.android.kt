@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.view.MotionEvent
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -232,6 +234,25 @@ private fun openExternalLink(context: Context, url: String?) {
     }
 }
 
+private fun isPreviewableImageUrl(url: String): Boolean {
+    val uri = Uri.parse(url)
+    return when (uri.scheme?.lowercase()) {
+        "http", "https" -> true
+        "data" -> url.startsWith("data:image/", ignoreCase = true)
+        else -> false
+    }
+}
+
+private fun requestImageUrl(webView: WebView, onImageSelected: (String) -> Unit) {
+    val handler = Handler(Looper.getMainLooper()) { message ->
+        message.data?.getString("url")
+            ?.takeIf(::isPreviewableImageUrl)
+            ?.let(onImageSelected)
+        true
+    }
+    webView.requestImageRef(handler.obtainMessage())
+}
+
 @Composable
 internal fun EmailWebView(
     html: String,
@@ -259,14 +280,6 @@ internal fun EmailWebView(
 
                         val url = request?.url ?: return true
 
-                        if (
-                            url.scheme == "data" &&
-                            url.toString().startsWith("data:image/")
-                        ) {
-                            onImageSelected(url.toString())
-                            return true
-                        }
-
                         openExternalLink(context, url.toString())
                         return true
                     }
@@ -274,20 +287,20 @@ internal fun EmailWebView(
 
                 setOnTouchListener { view, event ->
                     if (event.action == MotionEvent.ACTION_UP) {
-                        val hit = (view as WebView).hitTestResult
+                        val webView = view as WebView
+                        val hit = webView.hitTestResult
 
-                        if (
-                            hit.type == WebView.HitTestResult.IMAGE_TYPE ||
-                            hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE
-                        ) {
-                            hit.extra?.let { imageUrl ->
-                                if (
-                                    imageUrl.startsWith("http://") ||
-                                    imageUrl.startsWith("https://") ||
-                                    imageUrl.startsWith("data:image/")
-                                ) {
-                                    onImageSelected(imageUrl)
-                                }
+                        when (hit.type) {
+                            WebView.HitTestResult.IMAGE_TYPE -> {
+                                hit.extra
+                                    ?.takeIf(::isPreviewableImageUrl)
+                                    ?.let(onImageSelected)
+                                return@setOnTouchListener true
+                            }
+
+                            WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
+                                requestImageUrl(webView, onImageSelected)
+                                return@setOnTouchListener true
                             }
                         }
                     }
