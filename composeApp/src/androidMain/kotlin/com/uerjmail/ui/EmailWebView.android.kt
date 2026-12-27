@@ -49,6 +49,14 @@ private fun prepareEmailHtml(
             a {
                 color: $linkColor;
             }
+            ${if (darkTheme) """
+            body, body * {
+                color: $textColor !important;
+            }
+            a, a * {
+                color: $linkColor !important;
+            }
+            """.trimIndent() else ""}
             blockquote,
             blockquote[type="cite"],
             .gmail_quote,
@@ -58,7 +66,14 @@ private fun prepareEmailHtml(
                 margin: 16px 0;
                 padding: 8px 0 8px 14px;
                 background-color: $quoteBackgroundColor;
-                color: $quoteTextColor;
+                color: $quoteTextColor !important;
+            }
+            blockquote *,
+            blockquote[type="cite"] *,
+            .gmail_quote *,
+            .yahoo_quoted *,
+            .protonmail_quote * {
+                color: $quoteTextColor !important;
             }
             $lightBackgroundTextRule
             img {
@@ -69,6 +84,13 @@ private fun prepareEmailHtml(
             }
             table {
                 max-width: 100% !important;
+                width: 100% !important;
+                table-layout: fixed !important;
+            }
+            th, td {
+                max-width: 100% !important;
+                overflow-wrap: anywhere !important;
+                word-break: break-word !important;
             }
             pre, code {
                 white-space: pre-wrap !important;
@@ -144,7 +166,7 @@ private fun lightBackgroundTextRule(html: String): String {
         )
     }.joinToString(",\n")
 
-    return "$selectors { color: #182230; }"
+    return "$selectors, $selectors * { color: #182230 !important; }"
 }
 
 private fun isLightBackgroundColor(value: String): Boolean {
