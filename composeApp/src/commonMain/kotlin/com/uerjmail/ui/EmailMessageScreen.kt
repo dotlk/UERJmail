@@ -20,6 +20,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +46,10 @@ fun EmailMessageScreen(
     darkTheme: Boolean,
     isLoading: Boolean,
     errorMessage: String?,
+    isRead: Boolean,
+    isMarkingRead: Boolean,
+    markReadErrorMessage: String?,
+    onMarkRead: () -> Unit,
     isFavorite: Boolean,
     isFavoriteLoading: Boolean,
     favoriteErrorMessage: String?,
@@ -153,6 +158,30 @@ fun EmailMessageScreen(
                     )
                 }
                 deleteErrorMessage?.let { error ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+
+                if (!isRead) {
+                    TextButton(
+                        onClick = onMarkRead,
+                        enabled = !isMarkingRead
+                    ) {
+                        if (isMarkingRead) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Text("Marcar como lida")
+                        }
+                    }
+                }
+                markReadErrorMessage?.let { error ->
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = error,

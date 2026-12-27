@@ -2,6 +2,7 @@
 package com.uerjmail
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -32,6 +33,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +44,7 @@ import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
@@ -55,6 +59,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.ImeAction
@@ -381,6 +386,14 @@ fun InboxScreen(
 
     var showUnreadOnly by remember { mutableStateOf(false) }
     var visibleMessageLimit by remember { mutableIntStateOf(30) }
+    var selectedMessageKeys by remember {
+        mutableStateOf<Set<Pair<MailFolder, Long>>>(emptySet())
+    }
+    var showBulkDeleteConfirmation by remember { mutableStateOf(false) }
+    var isBulkActionLoading by remember { mutableStateOf(false) }
+    var bulkActionError by remember { mutableStateOf<String?>(null) }
+    var isMarkingOpenMessageRead by remember { mutableStateOf(false) }
+    var markReadErrorMessage by remember { mutableStateOf<String?>(null) }
     var showSaved by remember { mutableStateOf(false) }
     var savedMessages by remember { mutableStateOf<List<FavoriteMessage>?>(null) }
 
@@ -509,9 +522,162 @@ fun InboxScreen(
         }
     }
 
+    fun updateReadStates(keys: Set<Pair<MailFolder, Long>>) {
+        if (keys.isEmpty()) return
+
+        inbox = inbox?.let { currentInbox ->
+            currentInbox.copy(
+                messages = currentInbox.messages.map { listedMessage ->
+                    if ((selectedFolder to listedMessage.uid) in keys) {
+                        listedMessage.copy(isRead = true)
+                    } else listedMessage
+                }
+            )
+        }
+        savedMessages = savedMessages?.map { favorite ->
+            if ((favorite.sourceFolder to favorite.message.uid) in keys) {
+                favorite.copy(message = favorite.message.copy(isRead = true))
+            } else favorite
+        }
+        selectedMessage = selectedMessage?.let { openMessage ->
+            if ((selectedFolder to openMessage.uid) in keys) openMessage.copy(isRead = true)
+            else openMessage
+        }
+    }
+
+    fun toggleMessageSelection(folder: MailFolder, uid: Long) {
+        val key = folder to uid
+        selectedMessageKeys = if (key in selectedMessageKeys) {
+            selectedMessageKeys - key
+        } else {
+            selectedMessageKeys + key
+        }
+        bulkActionError = null
+    }
+
+    fun markOpenMessageRead(message: EmailMessage, folder: MailFolder) {
+        if (message.isRead || isMarkingOpenMessageRead) return
+
+        isMarkingOpenMessageRead = true
+        markReadErrorMessage = null
+        coroutineScope.launch {
+            try {
+                val result = mailService.markMessageRead(email, message.uid, folder)
+                result.onSuccess {
+                    updateReadStates(setOf(folder to message.uid))
+                }
+                result.onFailure { exception ->
+                    markReadErrorMessage = exception.message
+                        ?: "Não foi possível marcar a mensagem como lida."
+                }
+            } catch (exception: Exception) {
+                markReadErrorMessage = exception.message
+                    ?: "Não foi possível marcar a mensagem como lida."
+            } finally {
+                isMarkingOpenMessageRead = false
+            }
+        }
+    }
+
+    fun markSelectedMessagesRead(messages: List<Pair<EmailMessage, MailFolder>>) {
+        if (messages.isEmpty() || isBulkActionLoading) return
+
+        isBulkActionLoading = true
+        bulkActionError = null
+        coroutineScope.launch {
+            val successfulKeys = messages
+                .filter { it.first.isRead }
+                .mapTo(mutableSetOf()) { (message, folder) -> folder to message.uid }
+            val failedKeys = mutableSetOf<Pair<MailFolder, Long>>()
+            var firstFailure: String? = null
+
+            try {
+                for ((message, folder) in messages) {
+                    if (message.isRead) continue
+                    val key = folder to message.uid
+                    val result = mailService.markMessageRead(email, message.uid, folder)
+                    result.onSuccess { successfulKeys += key }
+                    result.onFailure { exception ->
+                        failedKeys += key
+                        if (firstFailure == null) {
+                            firstFailure = exception.message
+                                ?: "Não foi possível marcar algumas mensagens como lidas."
+                        }
+                    }
+                }
+
+                updateReadStates(successfulKeys)
+                selectedMessageKeys = failedKeys
+                bulkActionError = firstFailure
+            } catch (exception: Exception) {
+                bulkActionError = exception.message
+                    ?: "Não foi possível marcar as mensagens como lidas."
+                selectedMessageKeys = failedKeys + messages
+                    .filterNot { (message, folder) -> (folder to message.uid) in successfulKeys }
+                    .map { (message, folder) -> folder to message.uid }
+            } finally {
+                isBulkActionLoading = false
+            }
+        }
+    }
+
+    fun deleteSelectedMessages(messages: List<Pair<EmailMessage, MailFolder>>) {
+        if (messages.isEmpty() || isBulkActionLoading) return
+
+        isBulkActionLoading = true
+        bulkActionError = null
+        showBulkDeleteConfirmation = false
+        coroutineScope.launch {
+            val successfulKeys = mutableSetOf<Pair<MailFolder, Long>>()
+            val failedKeys = mutableSetOf<Pair<MailFolder, Long>>()
+            var firstFailure: String? = null
+
+            try {
+                for ((folder, folderMessages) in messages.groupBy { it.second }) {
+                    val uids = folderMessages.map { it.first.uid }.distinct()
+                    val result = mailService.deleteMessages(email, uids, folder)
+                    result.onSuccess {
+                        successfulKeys += folderMessages.map { folder to it.first.uid }
+                    }
+                    result.onFailure { exception ->
+                        failedKeys += folderMessages.map { folder to it.first.uid }
+                        if (firstFailure == null) {
+                            firstFailure = exception.message
+                                ?: "Não foi possível excluir algumas mensagens."
+                        }
+                    }
+                }
+
+                if (successfulKeys.isNotEmpty()) {
+                    savedMessages = savedMessages?.filterNot { favorite ->
+                        (favorite.sourceFolder to favorite.message.uid) in successfulKeys
+                    }
+                    inbox = inbox?.copy(
+                        messages = inbox?.messages.orEmpty().filterNot { message ->
+                            (selectedFolder to message.uid) in successfulKeys
+                        }
+                    )
+                    reloadKey++
+                }
+                selectedMessageKeys = failedKeys
+                bulkActionError = firstFailure
+            } catch (exception: Exception) {
+                bulkActionError = exception.message
+                    ?: "Não foi possível excluir as mensagens selecionadas."
+                selectedMessageKeys = failedKeys + messages
+                    .filterNot { (message, folder) -> (folder to message.uid) in successfulKeys }
+                    .map { (message, folder) -> folder to message.uid }
+            } finally {
+                isBulkActionLoading = false
+            }
+        }
+    }
+
     val folderLoadKey = if (showSaved) "saved" else selectedFolder.name
     LaunchedEffect(folderLoadKey, showUnreadOnly) {
         visibleMessageLimit = 30
+        selectedMessageKeys = emptySet()
+        bulkActionError = null
         inboxListState.scrollToItem(0)
     }
 
@@ -557,6 +723,11 @@ fun InboxScreen(
             onDeleteMessage = {
                 deleteOpenMessage(openMessage, selectedFolder)
             },
+            isMarkingRead = isMarkingOpenMessageRead,
+            markReadErrorMessage = markReadErrorMessage,
+            onMarkRead = {
+                markOpenMessageRead(openMessage, selectedFolder)
+            },
             onBack = {
                 selectedMessage = null
             }
@@ -574,6 +745,14 @@ fun InboxScreen(
     val unreadMessages = displayedMessages.filter { !it.first.isRead }
     val filteredMessages = if (showUnreadOnly) unreadMessages else displayedMessages
     val visibleMessages = filteredMessages.asReversed().take(visibleMessageLimit)
+    val visibleMessageKeys = visibleMessages.map { (message, folder) ->
+        folder to message.uid
+    }.toSet()
+    val allVisibleMessagesSelected = visibleMessageKeys.isNotEmpty() &&
+        visibleMessageKeys.all { it in selectedMessageKeys }
+    val selectedMessages = filteredMessages.filter { (message, folder) ->
+        (folder to message.uid) in selectedMessageKeys
+    }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -800,6 +979,83 @@ fun InboxScreen(
                     )
                 }
 
+                if (selectedMessageKeys.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 16.dp, top = 2.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = allVisibleMessagesSelected,
+                            onCheckedChange = { checked ->
+                                selectedMessageKeys = if (checked) {
+                                    selectedMessageKeys + visibleMessageKeys
+                                } else {
+                                    selectedMessageKeys - visibleMessageKeys
+                                }
+                                bulkActionError = null
+                            },
+                            enabled = !isBulkActionLoading,
+                            modifier = Modifier.semantics {
+                                contentDescription = if (allVisibleMessagesSelected) {
+                                    "Desmarcar mensagens exibidas"
+                                } else {
+                                    "Selecionar todas as mensagens exibidas"
+                                }
+                            }
+                        )
+                        Text(
+                            text = if (allVisibleMessagesSelected) {
+                                "Desmarcar exibidas (${visibleMessages.size})"
+                            } else {
+                                "Selecionar todas (${visibleMessages.size})"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                if (selectedMessageKeys.isNotEmpty() && selectedMessages.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${selectedMessages.size} selecionadas",
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        TextButton(
+                            onClick = { markSelectedMessagesRead(selectedMessages) },
+                            enabled = !isBulkActionLoading && selectedMessages.any { !it.first.isRead }
+                        ) {
+                            Text("Marcar como lidas")
+                        }
+                        TextButton(
+                            onClick = {
+                                bulkActionError = null
+                                showBulkDeleteConfirmation = true
+                            },
+                            enabled = !isBulkActionLoading
+                        ) {
+                            Text("Excluir")
+                        }
+                    }
+                    bulkActionError?.let { message ->
+                        Text(
+                            text = message,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+
                 if (filteredMessages.isEmpty()) {
                     androidx.compose.foundation.layout.Box(
                         modifier = Modifier.fillMaxSize().padding(24.dp),
@@ -844,6 +1100,8 @@ fun InboxScreen(
                                 "${messageFolder.routeName}:${message.uid}"
                             }
                         ) { (message, messageFolder) ->
+                            val selectionKey = messageFolder to message.uid
+                            val isSelected = selectionKey in selectedMessageKeys
                             androidx.compose.material3.Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -851,11 +1109,22 @@ fun InboxScreen(
                                     .semantics {
                                         stateDescription = if (message.isRead) "Lida" else "Não lida"
                                     }
-                                    .clickable {
-                                        selectedFolder = messageFolder
-                                        selectedMessage = message
-                                        deleteErrorMessage = null
-                                    },
+                                    .combinedClickable(
+                                        enabled = !isBulkActionLoading,
+                                        onClick = {
+                                            if (selectedMessageKeys.isNotEmpty()) {
+                                                toggleMessageSelection(messageFolder, message.uid)
+                                            } else {
+                                                selectedFolder = messageFolder
+                                                selectedMessage = message
+                                                deleteErrorMessage = null
+                                                markReadErrorMessage = null
+                                            }
+                                        },
+                                        onLongClick = {
+                                            toggleMessageSelection(messageFolder, message.uid)
+                                        }
+                                    ),
                                 shape = MaterialTheme.shapes.large,
                                 border = androidx.compose.foundation.BorderStroke(
                                     width = 1.dp,
@@ -873,6 +1142,23 @@ fun InboxScreen(
                                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                                     verticalAlignment = Alignment.Top
                                 ) {
+                                    if (isSelected) {
+                                        Checkbox(
+                                            checked = true,
+                                            onCheckedChange = { checked ->
+                                                if (!checked) {
+                                                    toggleMessageSelection(messageFolder, message.uid)
+                                                }
+                                            },
+                                            enabled = !isBulkActionLoading,
+                                            modifier = Modifier
+                                                .padding(end = 4.dp)
+                                                .semantics {
+                                                    contentDescription = "Desmarcar mensagem: " +
+                                                        message.subject.ifBlank { "Sem assunto" }
+                                                }
+                                        )
+                                    }
                                     androidx.compose.material3.Surface(
                                         modifier = Modifier
                                             .padding(top = 2.dp)
@@ -1034,6 +1320,37 @@ fun InboxScreen(
                 }
             }
         }
+
+        if (showBulkDeleteConfirmation) {
+            val includesTrash = selectedMessages.any { (_, folder) -> folder == MailFolder.Trash }
+            AlertDialog(
+                onDismissRequest = { showBulkDeleteConfirmation = false },
+                title = { Text("Excluir mensagens selecionadas?") },
+                text = {
+                    Text(
+                        if (includesTrash) {
+                            "As mensagens da Lixeira serão excluídas permanentemente. " +
+                                "As demais serão movidas para a Lixeira."
+                        } else {
+                            "As mensagens selecionadas serão movidas para a Lixeira."
+                        }
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = { deleteSelectedMessages(selectedMessages) },
+                        enabled = !isBulkActionLoading
+                    ) {
+                        Text("Excluir")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showBulkDeleteConfirmation = false }) {
+                        Text("Cancelar")
+                    }
+                }
+            )
+        }
     }
 }
 
@@ -1142,6 +1459,9 @@ fun EmailDetailsScreen(
     isDeleteLoading: Boolean,
     deleteErrorMessage: String?,
     onDeleteMessage: () -> Unit,
+    isMarkingRead: Boolean,
+    markReadErrorMessage: String?,
+    onMarkRead: () -> Unit,
     onBack: () -> Unit
 ) {
     var isLoading by remember {
@@ -1252,6 +1572,10 @@ fun EmailDetailsScreen(
         emailResourceBaseUrl = details?.messageUrl,
         isLoading = isLoading,
         errorMessage = errorMessage,
+        isRead = message.isRead,
+        isMarkingRead = isMarkingRead,
+        markReadErrorMessage = markReadErrorMessage,
+        onMarkRead = onMarkRead,
         isFavorite = message.isFlagged,
         isFavoriteLoading = isFavoriteLoading,
         favoriteErrorMessage = favoriteErrorMessage,

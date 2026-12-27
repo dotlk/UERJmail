@@ -203,11 +203,47 @@ class SOGoMailService(
         }
     }
 
-    suspend fun deleteMessage(
+    suspend fun markMessageRead(
         email: String,
         uid: Long,
         folder: MailFolder
     ): Result<Unit> {
+        return try {
+            val messageActionUrl =
+                "$BASE_URL/SOGo/so/${email.trim()}/Mail/0/${folder.routeName}/$uid/markMessageRead"
+            val csrfCookie = client.cookies(messageActionUrl).firstOrNull {
+                it.name.equals("XSRF-TOKEN", ignoreCase = true)
+            } ?: return Result.failure(Exception("Cookie CSRF nÃ£o encontrado."))
+
+            val response = client.post(messageActionUrl) {
+                header("X-XSRF-TOKEN", csrfCookie.value)
+            }
+
+            if (response.status.value !in 200..299) {
+                Result.failure(
+                    Exception("Falha ao marcar mensagem como lida: HTTP ${response.status.value}")
+                )
+            } else {
+                Result.success(Unit)
+            }
+        } catch (exception: Exception) {
+            Result.failure(exception)
+        }
+    }
+
+    suspend fun deleteMessage(
+        email: String,
+        uid: Long,
+        folder: MailFolder
+    ): Result<Unit> = deleteMessages(email, listOf(uid), folder)
+
+    suspend fun deleteMessages(
+        email: String,
+        uids: List<Long>,
+        folder: MailFolder
+    ): Result<Unit> {
+        if (uids.isEmpty()) return Result.success(Unit)
+
         return try {
             val deleteUrl =
                 "$BASE_URL/SOGo/so/${email.trim()}/Mail/0/${folder.routeName}/batchDelete"
@@ -218,7 +254,7 @@ class SOGoMailService(
             val response = client.post(deleteUrl) {
                 contentType(ContentType.Application.Json)
                 header("X-XSRF-TOKEN", csrfCookie.value)
-                setBody(BatchDeleteRequest(uids = listOf(uid)))
+                setBody(BatchDeleteRequest(uids = uids.distinct()))
             }
 
             if (response.status.value !in 200..299) {
