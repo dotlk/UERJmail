@@ -45,6 +45,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusDirection
@@ -378,6 +379,7 @@ fun InboxScreen(
         mutableStateOf(MailFolder.Inbox)
     }
 
+    var showUnreadOnly by remember { mutableStateOf(false) }
     var showSaved by remember { mutableStateOf(false) }
     var savedMessages by remember { mutableStateOf<List<FavoriteMessage>?>(null) }
 
@@ -510,6 +512,9 @@ fun InboxScreen(
     LaunchedEffect(folderLoadKey) {
         inboxListState.scrollToItem(0)
     }
+    LaunchedEffect(showUnreadOnly) {
+        inboxListState.scrollToItem(0)
+    }
 
     LaunchedEffect(email, folderLoadKey, showSaved, reloadKey) {
         isLoading = true
@@ -567,6 +572,8 @@ fun InboxScreen(
         currentInbox?.messages.orEmpty().map { it to selectedFolder }
     }
     val displayedUnreadCount = displayedMessages.count { !it.first.isRead }
+    val unreadMessages = displayedMessages.filter { !it.first.isRead }
+    val filteredMessages = if (showUnreadOnly) unreadMessages else displayedMessages
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -777,31 +784,23 @@ fun InboxScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "${displayedMessages.size} mensagens",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    FilterChip(
+                        selected = !showUnreadOnly,
+                        onClick = { showUnreadOnly = false },
+                        label = { Text("Todas (${displayedMessages.size})") }
                     )
-                    if (displayedUnreadCount > 0) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        androidx.compose.material3.Surface(
-                            shape = MaterialTheme.shapes.small,
-                            color = MaterialTheme.colorScheme.secondaryContainer
-                        ) {
-                            Text(
-                                text = "$displayedUnreadCount não lidas",
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                        }
-                    }
+                    FilterChip(
+                        selected = showUnreadOnly,
+                        onClick = { showUnreadOnly = true },
+                        label = { Text("Não lidas ($displayedUnreadCount)") }
+                    )
                 }
 
-                if (displayedMessages.isEmpty()) {
+                if (filteredMessages.isEmpty()) {
                     androidx.compose.foundation.layout.Box(
                         modifier = Modifier.fillMaxSize().padding(24.dp),
                         contentAlignment = Alignment.Center
@@ -821,7 +820,11 @@ fun InboxScreen(
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = if (showSaved) "Nenhuma mensagem salva." else "Nenhuma mensagem nesta caixa.",
+                                text = when {
+                                    showUnreadOnly -> "Nenhuma mensagem não lida."
+                                    showSaved -> "Nenhuma mensagem salva."
+                                    else -> "Nenhuma mensagem nesta caixa."
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -836,7 +839,7 @@ fun InboxScreen(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                     ) {
                         items(
-                            items = displayedMessages.asReversed(),
+                            items = filteredMessages.asReversed(),
                             key = { (message, messageFolder) ->
                                 "${messageFolder.routeName}:${message.uid}"
                             }
