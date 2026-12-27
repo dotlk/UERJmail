@@ -59,6 +59,7 @@ import com.uerjmail.domain.model.FavoriteMessage
 import com.uerjmail.domain.model.Inbox
 import com.uerjmail.domain.model.MailFolder
 import com.uerjmail.ui.EmailMessageScreen
+import com.uerjmail.ui.DeveloperSignature
 import com.uerjmail.ui.ExternalImageLoader
 import com.uerjmail.ui.FavoriteButton
 import com.uerjmail.ui.savedStarCheckIcon
@@ -142,19 +143,29 @@ fun LoginScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
+        val viewportHeight = maxHeight
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .heightIn(min = maxHeight)
-                .padding(horizontal = 24.dp, vertical = 32.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+            modifier = Modifier.fillMaxSize()
         ) {
-        LoginBrand()
-        Spacer(modifier = Modifier.height(32.dp))
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = (viewportHeight - 56.dp).coerceAtLeast(0.dp))
+                        .padding(horizontal = 24.dp, vertical = 32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    LoginBrand()
+                    Spacer(modifier = Modifier.height(32.dp))
 
-        Card(
+                    Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(28.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -253,9 +264,16 @@ fun LoginScreen(
                     )
                 }
             }
-        }
+                }
+            }
+            DeveloperSignature(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 16.dp)
+            )
         }
     }
+}
 }
 
 @Composable
@@ -481,140 +499,156 @@ fun InboxScreen(
         drawerContent = {
             ModalDrawerSheet {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 24.dp, end = 24.dp, top = 32.dp, bottom = 24.dp)
+                    modifier = Modifier.fillMaxSize()
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.Top
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
                     ) {
-                        androidx.compose.foundation.Image(
-                            painter = org.jetbrains.compose.resources.painterResource(Res.drawable.uerj_logo),
-                            contentDescription = "Marca oficial da UERJ",
-                            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                        Column(
                             modifier = Modifier
-                                .width(58.dp)
-                                .height(64.dp)
-                                .padding(bottom = 10.dp)
-                        )
-                        androidx.compose.foundation.layout.Box {
-                            androidx.compose.material3.IconButton(
-                                onClick = { appearanceMenuExpanded = true }
+                                .fillMaxWidth()
+                                .padding(start = 24.dp, end = 24.dp, top = 32.dp, bottom = 24.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Top
                             ) {
-                                androidx.compose.material3.Icon(
-                                    imageVector = appearanceIcons.getValue(
-                                        if (themeIsSystem) "system" else if (darkTheme) "dark" else "light"
-                                    ),
-                                    contentDescription = when {
-                                        themeIsSystem -> "Aparência: tema do dispositivo"
-                                        darkTheme -> "Aparência: tema escuro"
-                                        else -> "Aparência: tema claro"
-                                    }
+                                androidx.compose.foundation.Image(
+                                    painter = org.jetbrains.compose.resources.painterResource(Res.drawable.uerj_logo),
+                                    contentDescription = "Marca oficial da UERJ",
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                    modifier = Modifier
+                                        .width(58.dp)
+                                        .height(64.dp)
+                                        .padding(bottom = 10.dp)
                                 )
+                                androidx.compose.foundation.layout.Box {
+                                    androidx.compose.material3.IconButton(
+                                        onClick = { appearanceMenuExpanded = true }
+                                    ) {
+                                        androidx.compose.material3.Icon(
+                                            imageVector = appearanceIcons.getValue(
+                                                if (themeIsSystem) "system" else if (darkTheme) "dark" else "light"
+                                            ),
+                                            contentDescription = when {
+                                                themeIsSystem -> "Aparência: tema do dispositivo"
+                                                darkTheme -> "Aparência: tema escuro"
+                                                else -> "Aparência: tema claro"
+                                            }
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = appearanceMenuExpanded,
+                                        onDismissRequest = { appearanceMenuExpanded = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Tema do dispositivo") },
+                                            leadingIcon = {
+                                                androidx.compose.material3.Icon(
+                                                    appearanceIcons.getValue("system"),
+                                                    contentDescription = null
+                                                )
+                                            },
+                                            onClick = {
+                                                onSetDarkTheme(null)
+                                                appearanceMenuExpanded = false
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Modo claro") },
+                                            leadingIcon = {
+                                                androidx.compose.material3.Icon(
+                                                    appearanceIcons.getValue("light"),
+                                                    contentDescription = null
+                                                )
+                                            },
+                                            onClick = {
+                                                onSetDarkTheme(false)
+                                                appearanceMenuExpanded = false
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Modo escuro") },
+                                            leadingIcon = {
+                                                androidx.compose.material3.Icon(
+                                                    appearanceIcons.getValue("dark"),
+                                                    contentDescription = null
+                                                )
+                                            },
+                                            onClick = {
+                                                onSetDarkTheme(true)
+                                                appearanceMenuExpanded = false
+                                            }
+                                        )
+                                    }
+                                }
                             }
-                            DropdownMenu(
-                                expanded = appearanceMenuExpanded,
-                                onDismissRequest = { appearanceMenuExpanded = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Tema do dispositivo") },
-                                    leadingIcon = {
+                            Text(
+                                text = "UERJ Mail",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text("Olá, $displayName", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                email,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        MailFolder.entries.forEach { folder ->
+                            NavigationDrawerItem(
+                                icon = {
+                                    androidx.compose.material3.Icon(
+                                        imageVector = folderIcons.getValue(folder),
+                                        contentDescription = null
+                                    )
+                                },
+                                label = { Text(folder.title) },
+                                selected = !showSaved && selectedFolder == folder,
+                                onClick = {
+                                    showSaved = false
+                                    selectedFolder = folder
+                                    selectedMessage = null
+                                    reloadKey++
+                                    coroutineScope.launch { drawerState.close() }
+                                },
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            )
+                            if (folder == MailFolder.Inbox) {
+                                NavigationDrawerItem(
+                                    icon = {
                                         androidx.compose.material3.Icon(
-                                            appearanceIcons.getValue("system"),
+                                            imageVector = savedStarCheckIcon(),
                                             contentDescription = null
                                         )
                                     },
+                                    label = { Text("Salvos") },
+                                    selected = showSaved,
                                     onClick = {
-                                        onSetDarkTheme(null)
-                                        appearanceMenuExpanded = false
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Modo claro") },
-                                    leadingIcon = {
-                                        androidx.compose.material3.Icon(
-                                            appearanceIcons.getValue("light"),
-                                            contentDescription = null
-                                        )
+                                        showSaved = true
+                                        selectedMessage = null
+                                        reloadKey++
+                                        coroutineScope.launch { drawerState.close() }
                                     },
-                                    onClick = {
-                                        onSetDarkTheme(false)
-                                        appearanceMenuExpanded = false
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Modo escuro") },
-                                    leadingIcon = {
-                                        androidx.compose.material3.Icon(
-                                            appearanceIcons.getValue("dark"),
-                                            contentDescription = null
-                                        )
-                                    },
-                                    onClick = {
-                                        onSetDarkTheme(true)
-                                        appearanceMenuExpanded = false
-                                    }
+                                    modifier = Modifier.padding(horizontal = 12.dp)
                                 )
                             }
                         }
                     }
-                    Text(
-                        text = "UERJ Mail",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.primary
+                    DeveloperSignature(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 24.dp)
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text("Olá, $displayName", style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        email,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                Spacer(modifier = Modifier.height(10.dp))
-
-                MailFolder.entries.forEach { folder ->
-                    NavigationDrawerItem(
-                        icon = {
-                            androidx.compose.material3.Icon(
-                                imageVector = folderIcons.getValue(folder),
-                                contentDescription = null
-                            )
-                        },
-                        label = { Text(folder.title) },
-                        selected = !showSaved && selectedFolder == folder,
-                        onClick = {
-                            showSaved = false
-                            selectedFolder = folder
-                            selectedMessage = null
-                            reloadKey++
-                            coroutineScope.launch { drawerState.close() }
-                        },
-                        modifier = Modifier.padding(horizontal = 12.dp)
-                    )
-                    if (folder == MailFolder.Inbox) {
-                        NavigationDrawerItem(
-                            icon = {
-                                androidx.compose.material3.Icon(
-                                    imageVector = savedStarCheckIcon(),
-                                    contentDescription = null
-                                )
-                            },
-                            label = { Text("Salvos") },
-                            selected = showSaved,
-                            onClick = {
-                                showSaved = true
-                                selectedMessage = null
-                                reloadKey++
-                                coroutineScope.launch { drawerState.close() }
-                            },
-                            modifier = Modifier.padding(horizontal = 12.dp)
-                        )
-                    }
                 }
             }
         }
