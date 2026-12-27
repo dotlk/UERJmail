@@ -7,12 +7,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,7 +39,11 @@ fun EmailAttachments(
         mutableStateOf<String?>(null)
     }
 
-    var statusMessage by remember {
+    var pendingAttachment by remember {
+        mutableStateOf<EmailPart?>(null)
+    }
+
+    var downloadError by remember {
         mutableStateOf<String?>(null)
     }
 
@@ -90,34 +96,7 @@ fun EmailAttachments(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(enabled = downloadingFilename == null) {
-                        scope.launch {
-                            downloadingFilename = filename
-                            statusMessage = null
-
-                            try {
-                                val result = attachmentOpener(
-                                    attachment,
-                                    mailService
-                                )
-
-                                result.onSuccess {
-                                    statusMessage =
-                                        "$filename salvo em Downloads."
-                                }
-
-                                result.onFailure { exception ->
-                                    statusMessage =
-                                        exception.message
-                                            ?: "Falha ao baixar anexo."
-                                }
-                            } catch (exception: Exception) {
-                                statusMessage =
-                                    exception.message
-                                        ?: "Falha ao baixar anexo."
-                            } finally {
-                                downloadingFilename = null
-                            }
-                        }
+                        pendingAttachment = attachment
                     },
                 shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.62f)
@@ -183,14 +162,61 @@ fun EmailAttachments(
             }
         }
 
-        statusMessage?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (it.contains("salvo")) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.error
+        pendingAttachment?.let { attachmentToDownload ->
+            val filename = attachmentToDownload.filename ?: "Arquivo sem nome"
+            AlertDialog(
+                onDismissRequest = { pendingAttachment = null },
+                title = { Text("Baixar anexo?") },
+                text = {
+                    Text(
+                        "Deseja baixar \"$filename\"?"
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            pendingAttachment = null
+                            scope.launch {
+                                downloadingFilename = filename
+                                downloadError = null
+                                try {
+                                    val result = attachmentOpener(
+                                        attachmentToDownload,
+                                        mailService
+                                    )
+                                    result.exceptionOrNull()?.let { exception ->
+                                        downloadError = exception.message
+                                            ?: "Falha ao baixar anexo."
+                                    }
+                                } catch (exception: Exception) {
+                                    downloadError = exception.message
+                                        ?: "Falha ao baixar anexo."
+                                } finally {
+                                    downloadingFilename = null
+                                }
+                            }
+                        }
+                    ) {
+                        Text("Baixar")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingAttachment = null }) {
+                        Text("Cancelar")
+                    }
+                }
+            )
+        }
+
+        downloadError?.let { error ->
+            AlertDialog(
+                onDismissRequest = { downloadError = null },
+                title = { Text("Não foi possível concluir") },
+                text = { Text(error) },
+                confirmButton = {
+                    TextButton(onClick = { downloadError = null }) {
+                        Text("OK")
+                    }
                 }
             )
         }
