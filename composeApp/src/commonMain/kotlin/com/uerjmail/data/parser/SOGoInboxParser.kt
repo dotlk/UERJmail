@@ -24,7 +24,7 @@ object SOGoInboxParser {
 
         // A posição 0 contém os nomes das colunas.
         // Cada posição seguinte contém uma mensagem.
-        val messages = headers.drop(1).map { element ->
+        val parsedMessages = headers.drop(1).map { element ->
             val row = element.jsonArray
 
             require(row.size >= 13) {
@@ -50,6 +50,19 @@ object SOGoInboxParser {
             )
         }
 
+        val uids = root.getValue("uids").jsonArray.map {
+            it.jsonPrimitive.long
+        }
+        val messagesByUid = parsedMessages.associateBy(EmailMessage::uid)
+        val messages = if (
+            uids.size == parsedMessages.size &&
+            uids.toSet() == messagesByUid.keys
+        ) {
+            uids.map { uid -> messagesByUid.getValue(uid) }
+        } else {
+            parsedMessages
+        }
+
         return Inbox(
             maxQuota = quotas.getValue("maxQuota").jsonPrimitive.content.toLong(),
             usedSpace = quotas.getValue("usedSpace").jsonPrimitive.content.toLong(),
@@ -57,9 +70,7 @@ object SOGoInboxParser {
             threaded = root.getValue("threaded").jsonPrimitive.int == 1,
             syncToken = root.getValue("syncToken").jsonPrimitive.content,
             unseenCount = root.getValue("unseenCount").jsonPrimitive.int,
-            uids = root.getValue("uids").jsonArray.map {
-                it.jsonPrimitive.long
-            }
+            uids = uids
         )
     }
 

@@ -60,7 +60,8 @@ class SOGoMailService(
                     InboxRequest(
                         sortingAttributes = SortingAttributes(
                             sort = "arrival",
-                            asc = 0
+                            asc = 0,
+                            dry = 1
                         ),
                         flaggedOnly = flaggedOnly
                     )
@@ -519,7 +520,8 @@ class SOGoMailService(
     @Serializable
     private data class SortingAttributes(
         val sort: String,
-        val asc: Int
+        val asc: Int,
+        val dry: Int
     )
 
     companion object {

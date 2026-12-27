@@ -811,7 +811,7 @@ fun InboxScreen(
     val isTrashFolder = !showSaved && selectedFolder == MailFolder.Trash
     val unreadMessages = displayedMessages.filter { !it.first.isRead }
     val filteredMessages = if (showUnreadOnly) unreadMessages else displayedMessages
-    val visibleMessages = filteredMessages.asReversed().take(visibleMessageLimit)
+    val visibleMessages = filteredMessages.take(visibleMessageLimit)
     val visibleMessageKeys = visibleMessages.map { (message, folder) ->
         folder to message.uid
     }.toSet()
