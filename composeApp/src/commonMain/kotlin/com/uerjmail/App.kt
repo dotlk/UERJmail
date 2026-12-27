@@ -689,6 +689,12 @@ fun InboxScreen(
                                         selectedMessage = message
                                     },
                                 shape = MaterialTheme.shapes.large,
+                                border = androidx.compose.foundation.BorderStroke(
+                                    width = 1.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(
+                                        alpha = if (message.isRead) 0.78f else 0.62f
+                                    )
+                                ),
                                 color = if (message.isRead) {
                                     MaterialTheme.colorScheme.surface
                                 } else {
