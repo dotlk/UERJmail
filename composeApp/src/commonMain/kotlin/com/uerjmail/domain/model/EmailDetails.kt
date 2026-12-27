@@ -10,6 +10,7 @@ data class EmailDetails(
     val isRead: Boolean = false,
     val isDraft: Boolean = false,
     val shouldAskReceipt: Boolean = false,
+    val messageUrl: String? = null,
     val parts: EmailPart? = null
 )
 

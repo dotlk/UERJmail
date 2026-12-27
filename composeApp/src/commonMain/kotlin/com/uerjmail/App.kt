@@ -56,9 +56,8 @@ import com.uerjmail.data.remote.SOGoMailService
 import com.uerjmail.domain.model.EmailMessage
 import com.uerjmail.domain.model.Inbox
 import com.uerjmail.domain.model.MailFolder
-import com.uerjmail.ui.EmailAttachments
+import com.uerjmail.ui.EmailMessageScreen
 import com.uerjmail.ui.ExternalImageLoader
-import com.uerjmail.ui.HtmlEmailViewer
 import kotlinx.coroutines.launch
 import uerjmail.composeapp.generated.resources.Res
 import uerjmail.composeapp.generated.resources.uerj_logo
@@ -328,6 +327,7 @@ fun InboxScreen(
             message = selectedMessage!!,
             folder = selectedFolder,
             mailService = mailService,
+            darkTheme = darkTheme,
             onBack = {
                 selectedMessage = null
             }
@@ -369,7 +369,7 @@ fun InboxScreen(
                                         if (themeIsSystem) "system" else if (darkTheme) "dark" else "light"
                                     ),
                                     contentDescription = when {
-                                        themeIsSystem -> "Aparência: seguir tema do dispositivo"
+                                        themeIsSystem -> "Aparência: tema do dispositivo"
                                         darkTheme -> "Aparência: tema escuro"
                                         else -> "Aparência: tema claro"
                                     }
@@ -807,9 +807,9 @@ fun EmailDetailsScreen(
     message: EmailMessage,
     folder: MailFolder,
     mailService: SOGoMailService,
+    darkTheme: Boolean,
     onBack: () -> Unit
 ) {
-    val backIcon = remember { mailboxActionIcon("back") }
     var isLoading by remember {
         mutableStateOf(true)
     }
@@ -883,146 +883,44 @@ fun EmailDetailsScreen(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 8.dp, end = 20.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            androidx.compose.material3.IconButton(onClick = onBack) {
-                androidx.compose.material3.Icon(
-                    imageVector = backIcon,
-                    contentDescription = "Voltar para a caixa"
-                )
-            }
-            Text("Mensagem", style = MaterialTheme.typography.titleLarge)
-        }
-        HorizontalDivider()
-
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-        ) {
-            androidx.compose.material3.Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.extraLarge,
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 1.dp
-            ) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = details?.subject?.ifBlank { "(Sem assunto)" }
-                            ?: message.subject.ifBlank { "(Sem assunto)" },
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                    Text(
-                        text = details?.from?.firstOrNull()?.name
-                            ?: details?.from?.firstOrNull()?.email
-                            ?: message.senders.firstOrNull()?.name
-                            ?: message.senders.firstOrNull()?.email
-                            ?: "Remetente desconhecido",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    details?.from?.firstOrNull()?.email?.let { senderEmail ->
-                        Text(
-                            senderEmail,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Text(
-                        text = "Para: ${details?.to?.joinToString { it.email }
-                            ?.ifBlank { "Não informado" } ?: "Não informado"}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "${details?.date ?: message.relativeDate}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(16.dp))
-
-        when {
-            isLoading -> {
-                CircularProgressIndicator()
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Text("Carregando mensagem...")
-            }
-
-            errorMessage != null -> {
-                Text(
-                    text = errorMessage!!,
-                    color = MaterialTheme.colorScheme.error
-                )
-            }
-
-            details != null -> {
-                if (body != null) {
-                    Text(
-                        text = "Corpo da mensagem (${body.contentType})",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    if (body.contentType.startsWith(
-                            "text/html",
-                            ignoreCase = true
-                        )
-                    ) {
-                        val html = renderedHtml
-
-                        if (html != null) {
-                            HtmlEmailViewer(
-                                html = html,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        } else {
-                            CircularProgressIndicator()
-
-                            Spacer(modifier = Modifier.height(8.dp))
-
-                            Text("Preparando conteúdo do e-mail...")
-                        }
-                    } else {
-                        Text(
-                            text = body.content,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                } else {
-                    Text(
-                        text = "Não foi possível identificar o corpo da mensagem.",
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-
-                EmailAttachments(
-                    attachments = attachments,
-                    email = email,
-                    mailService = mailService,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
+    val sender = details?.from?.firstOrNull() ?: message.senders.firstOrNull()
+    val recipientAddresses = details?.to?.takeIf { it.isNotEmpty() } ?: message.recipients
+    val hasUndisclosedRecipients = recipientAddresses.any { recipient ->
+        listOfNotNull(recipient.name, recipient.email).any {
+            it.contains("undisclosed-recipients", ignoreCase = true)
         }
     }
+    val recipients = recipientAddresses
+        .filterNot { recipient ->
+            listOfNotNull(recipient.name, recipient.email).any {
+                it.contains("undisclosed-recipients", ignoreCase = true)
+            }
+        }
+        .map { recipient ->
+            recipient.name?.takeIf { it.isNotBlank() }
+                ?.let { "$it <${recipient.email}>" }
+                ?: recipient.email
+        }
+        .ifEmpty {
+            if (hasUndisclosedRecipients) listOf("Destinatários não divulgados") else emptyList()
+        }
+
+    EmailMessageScreen(
+        subject = details?.subject?.ifBlank { message.subject } ?: message.subject,
+        senderName = sender?.name.orEmpty(),
+        senderAddress = sender?.email.orEmpty(),
+        recipients = recipients,
+        date = details?.date.orEmpty().ifBlank { message.relativeDate },
+        darkTheme = darkTheme,
+        bodyContent = body?.content,
+        bodyContentType = body?.contentType,
+        renderedHtml = renderedHtml,
+        emailResourceBaseUrl = details?.messageUrl,
+        isLoading = isLoading,
+        errorMessage = errorMessage,
+        attachments = attachments,
+        email = email,
+        mailService = mailService,
+        onBack = onBack
+    )
 }

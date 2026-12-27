@@ -129,7 +129,9 @@ class SOGoMailService(
                 )
             }
 
-            Result.success(SOGoEmailParser.parse(responseBody))
+            Result.success(
+                SOGoEmailParser.parse(responseBody).copy(messageUrl = emailUrl)
+            )
         } catch (exception: Exception) {
             Result.failure(exception)
         }

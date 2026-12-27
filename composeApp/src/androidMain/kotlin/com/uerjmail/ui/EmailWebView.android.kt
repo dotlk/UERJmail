@@ -13,11 +13,27 @@ import android.webkit.WebViewClient
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import java.net.URI
 
-private fun prepareEmailHtml(html: String): String {
+private fun prepareEmailHtml(
+    html: String,
+    darkTheme: Boolean,
+    relativeResourceBaseUrl: String?
+): String {
+    val colorScheme = if (darkTheme) "dark" else "light"
+    val backgroundColor = if (darkTheme) "#182230" else "#FFFFFF"
+    val textColor = if (darkTheme) "#E8EDF4" else "#182230"
+    val linkColor = if (darkTheme) "#91BEF5" else "#1557A0"
+    val quoteBorderColor = if (darkTheme) "#4B92D0" else "#B4C7DB"
+    val quoteBackgroundColor = if (darkTheme) "#202D3B" else "#F5F7FB"
+    val quoteTextColor = if (darkTheme) "#B6C2D0" else "#526173"
+    val lightBackgroundTextRule = lightBackgroundTextRule(html)
     val responsiveCss = """
         <meta name="viewport" content="width=device-width, initial-scale=1.0">
         <style>
+            :root {
+                color-scheme: $colorScheme;
+            }
             html, body {
                 width: 100% !important;
                 max-width: 100% !important;
@@ -25,7 +41,24 @@ private fun prepareEmailHtml(html: String): String {
                 padding: 0 !important;
                 box-sizing: border-box !important;
                 overflow-x: hidden !important;
+                background-color: $backgroundColor;
+                color: $textColor;
             }
+            a {
+                color: $linkColor;
+            }
+            blockquote,
+            blockquote[type="cite"],
+            .gmail_quote,
+            .yahoo_quoted,
+            .protonmail_quote {
+                border-left: 3px solid $quoteBorderColor;
+                margin: 16px 0;
+                padding: 8px 0 8px 14px;
+                background-color: $quoteBackgroundColor;
+                color: $quoteTextColor;
+            }
+            $lightBackgroundTextRule
             img {
                 max-width: 100% !important;
                 height: auto !important;
@@ -45,13 +78,124 @@ private fun prepareEmailHtml(html: String): String {
         </style>
     """.trimIndent()
 
+    val htmlWithResolvedImages = resolveRelativeImageUrls(
+        html = html,
+        baseUrl = relativeResourceBaseUrl
+    )
+
     val headRegex = Regex("<head[^>]*>", RegexOption.IGNORE_CASE)
-    val headMatch = headRegex.find(html)
+    val headMatch = headRegex.find(htmlWithResolvedImages)
 
     return if (headMatch != null) {
-        html.replaceRange(headMatch.range, headMatch.value + responsiveCss)
+        htmlWithResolvedImages.replaceRange(
+            headMatch.range,
+            headMatch.value + responsiveCss
+        )
     } else {
-        "<html><head>$responsiveCss</head><body>$html</body></html>"
+        "<html><head>$responsiveCss</head><body>$htmlWithResolvedImages</body></html>"
+    }
+}
+
+private fun lightBackgroundTextRule(html: String): String {
+    val lightColors = linkedSetOf<String>()
+    val backgroundColorRegex = Regex(
+        """(?i)#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})\b|rgba?\([^)]*\)|\b(?:white|snow|ivory|floralwhite|whitesmoke|lightyellow|lightgray|lightgrey)\b"""
+    )
+    val attributeRegex = Regex(
+        """(?is)\b(?:bgcolor|style)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"""
+    )
+    val backgroundPropertyRegex = Regex(
+        """(?i)\bbackground(?:-color)?\s*:\s*([^;]+)"""
+    )
+
+    for (attributeMatch in attributeRegex.findAll(html)) {
+        val attributeValue = attributeMatch.groupValues
+            .drop(1)
+            .firstOrNull { it.isNotBlank() }
+            .orEmpty()
+
+        val candidates = if (attributeMatch.value.contains("style", ignoreCase = true)) {
+            backgroundPropertyRegex.findAll(attributeValue)
+                .flatMap { backgroundColorRegex.findAll(it.groupValues[1]) }
+                .map { it.value }
+                .toList()
+        } else {
+            backgroundColorRegex.findAll(attributeValue).map { it.value }.toList()
+        }
+
+        candidates.forEach { colorValue ->
+            if (isLightBackgroundColor(colorValue)) {
+                lightColors += colorValue.lowercase()
+            }
+        }
+    }
+
+    if (lightColors.isEmpty()) return ""
+
+    val selectors = lightColors.flatMap { color ->
+        listOf(
+            "[bgcolor=\"$color\" i]",
+            "[style*=\"background-color:$color\" i]",
+            "[style*=\"background-color: $color\" i]",
+            "[style*=\"background:$color\" i]",
+            "[style*=\"background: $color\" i]"
+        )
+    }.joinToString(",\n")
+
+    return "$selectors { color: #182230; }"
+}
+
+private fun isLightBackgroundColor(value: String): Boolean {
+    val rgbMatch = Regex(
+        """(?i)rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*([\d.]+))?\s*\)"""
+    ).matchEntire(value)
+
+    val color = if (rgbMatch != null) {
+        val alpha = rgbMatch.groupValues[4].toFloatOrNull() ?: 1f
+        if (alpha < 0.85f) return false
+
+        runCatching {
+            Color.rgb(
+                rgbMatch.groupValues[1].toInt(),
+                rgbMatch.groupValues[2].toInt(),
+                rgbMatch.groupValues[3].toInt()
+            )
+        }.getOrNull() ?: return false
+    } else {
+        runCatching { Color.parseColor(value) }.getOrNull() ?: return false
+    }
+
+    val luminance =
+        (Color.red(color) * 299 + Color.green(color) * 587 + Color.blue(color) * 114) / 1000
+    return Color.alpha(color) >= 220 && luminance >= 180
+}
+
+private fun resolveRelativeImageUrls(html: String, baseUrl: String?): String {
+    if (baseUrl.isNullOrBlank()) return html
+
+    val baseUri = runCatching { URI(baseUrl) }.getOrNull() ?: return html
+    val imageTagRegex = Regex("<img\\b[^>]*>", RegexOption.IGNORE_CASE)
+    val sourceAttributeRegex = Regex(
+        """(?i)(\b(?:src|unsafe-src)\s*=\s*)(['"])(.*?)\2"""
+    )
+
+    return imageTagRegex.replace(html) { imageMatch ->
+        sourceAttributeRegex.replace(imageMatch.value) { sourceMatch ->
+            val source = sourceMatch.groupValues[3].trim()
+            val resolved = runCatching {
+                baseUri.resolve(source).toString()
+            }.getOrNull() ?: return@replace sourceMatch.value
+            val scheme = runCatching { URI(resolved).scheme?.lowercase() }.getOrNull()
+
+            if (scheme !in setOf("http", "https", "data", "cid")) {
+                sourceMatch.value
+            } else {
+                sourceMatch.groupValues[1] +
+                    sourceMatch.groupValues[2] +
+                    resolved +
+                    sourceMatch.groupValues[2]
+            }
+        }
     }
 }
 
@@ -62,6 +206,7 @@ private fun configureWebView(webView: WebView) {
         allowFileAccess = false
         allowContentAccess = false
         blockNetworkLoads = false
+        blockNetworkImage = false
         mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         loadsImagesAutomatically = true
         useWideViewPort = true
@@ -71,6 +216,8 @@ private fun configureWebView(webView: WebView) {
     webView.isVerticalScrollBarEnabled = false
     webView.isHorizontalScrollBarEnabled = false
 }
+
+private const val EMAIL_HTML_BASE_URL = "https://webmail.uerj.br/"
 
 private fun openExternalLink(context: Context, url: String?) {
     if (url.isNullOrBlank()) return
@@ -88,9 +235,12 @@ private fun openExternalLink(context: Context, url: String?) {
 @Composable
 internal fun EmailWebView(
     html: String,
+    darkTheme: Boolean,
+    relativeResourceBaseUrl: String?,
     modifier: Modifier,
     onImageSelected: (String) -> Unit
 ) {
+    val contentKey = Triple(html, darkTheme, relativeResourceBaseUrl)
     AndroidView(
         modifier = modifier,
         factory = { context ->
@@ -105,6 +255,8 @@ internal fun EmailWebView(
                         view: WebView?,
                         request: WebResourceRequest?
                     ): Boolean {
+                        if (request?.isForMainFrame == false) return false
+
                         val url = request?.url ?: return true
 
                         if (
@@ -143,11 +295,11 @@ internal fun EmailWebView(
                     false
                 }
 
-                tag = html
+                tag = contentKey
 
                 loadDataWithBaseURL(
-                    null,
-                    prepareEmailHtml(html),
+                    EMAIL_HTML_BASE_URL,
+                    prepareEmailHtml(html, darkTheme, relativeResourceBaseUrl),
                     "text/html",
                     "UTF-8",
                     null
@@ -155,12 +307,12 @@ internal fun EmailWebView(
             }
         },
         update = { webView ->
-            if (webView.tag != html) {
-                webView.tag = html
+            if (webView.tag != contentKey) {
+                webView.tag = contentKey
 
                 webView.loadDataWithBaseURL(
-                    null,
-                    prepareEmailHtml(html),
+                    EMAIL_HTML_BASE_URL,
+                    prepareEmailHtml(html, darkTheme, relativeResourceBaseUrl),
                     "text/html",
                     "UTF-8",
                     null
