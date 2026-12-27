@@ -27,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -391,6 +392,7 @@ fun InboxScreen(
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val coroutineScope = rememberCoroutineScope()
+    val inboxListState = rememberLazyListState()
     var appearanceMenuExpanded by remember { mutableStateOf(false) }
     val folderIcons = remember { MailFolder.entries.associateWith(::mailFolderIcon) }
     val menuIcon = remember { mailboxActionIcon("menu") }
@@ -505,6 +507,10 @@ fun InboxScreen(
     }
 
     val folderLoadKey = if (showSaved) "saved" else selectedFolder.name
+    LaunchedEffect(folderLoadKey) {
+        inboxListState.scrollToItem(0)
+    }
+
     LaunchedEffect(email, folderLoadKey, showSaved, reloadKey) {
         isLoading = true
         errorMessage = null
@@ -823,6 +829,7 @@ fun InboxScreen(
                     }
                 } else {
                     LazyColumn(
+                        state = inboxListState,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
