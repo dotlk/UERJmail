@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
@@ -54,10 +55,13 @@ import com.uerjmail.data.remote.HttpClientFactory
 import com.uerjmail.data.remote.SOGoAuthService
 import com.uerjmail.data.remote.SOGoMailService
 import com.uerjmail.domain.model.EmailMessage
+import com.uerjmail.domain.model.FavoriteMessage
 import com.uerjmail.domain.model.Inbox
 import com.uerjmail.domain.model.MailFolder
 import com.uerjmail.ui.EmailMessageScreen
 import com.uerjmail.ui.ExternalImageLoader
+import com.uerjmail.ui.FavoriteButton
+import com.uerjmail.ui.savedStarCheckIcon
 import kotlinx.coroutines.launch
 import uerjmail.composeapp.generated.resources.Res
 import uerjmail.composeapp.generated.resources.uerj_logo
@@ -287,6 +291,16 @@ fun InboxScreen(
         mutableStateOf(MailFolder.Inbox)
     }
 
+    var showSaved by remember { mutableStateOf(false) }
+    var savedMessages by remember { mutableStateOf<List<FavoriteMessage>?>(null) }
+
+    val favoriteRequests = remember {
+        mutableStateMapOf<Triple<String, MailFolder, Long>, Boolean>()
+    }
+    val favoriteErrors = remember {
+        mutableStateMapOf<Triple<String, MailFolder, Long>, String>()
+    }
+
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val coroutineScope = rememberCoroutineScope()
     var appearanceMenuExpanded by remember { mutableStateOf(false) }
@@ -302,32 +316,100 @@ fun InboxScreen(
         )
     }
 
-    LaunchedEffect(email, selectedFolder, reloadKey) {
+    fun toggleMessageFavorite(message: EmailMessage, folder: MailFolder) {
+        val requestKey = Triple(email, folder, message.uid)
+        if (favoriteRequests[requestKey] == true) return
+
+        favoriteRequests[requestKey] = true
+        favoriteErrors.remove(requestKey)
+        coroutineScope.launch {
+            try {
+                val newFavoriteState = !message.isFlagged
+                val result = mailService.setMessageFlagged(
+                    email = email,
+                    uid = message.uid,
+                    folder = folder,
+                    isFlagged = newFavoriteState
+                )
+
+                result.onSuccess {
+                    if (showSaved) {
+                        savedMessages = savedMessages?.mapNotNull { favorite ->
+                            if (favorite.sourceFolder == folder && favorite.message.uid == message.uid) {
+                                if (newFavoriteState) {
+                                    favorite.copy(message = favorite.message.copy(isFlagged = true))
+                                } else null
+                            } else favorite
+                        }
+                    } else if (selectedFolder == folder) {
+                        inbox = inbox?.let { currentInbox ->
+                            currentInbox.copy(
+                                messages = currentInbox.messages.map { listedMessage ->
+                                    if (listedMessage.uid == message.uid) {
+                                        listedMessage.copy(isFlagged = newFavoriteState)
+                                    } else {
+                                        listedMessage
+                                    }
+                                }
+                            )
+                        }
+                    }
+                    selectedMessage = selectedMessage
+                        ?.takeIf { selectedFolder == folder && it.uid == message.uid }
+                        ?.copy(isFlagged = newFavoriteState)
+                }
+
+                result.onFailure { exception ->
+                    favoriteErrors[requestKey] = exception.message
+                        ?: "Não foi possível atualizar o favorito."
+                }
+            } catch (exception: Exception) {
+                favoriteErrors[requestKey] = exception.message
+                    ?: "Não foi possível atualizar o favorito."
+            } finally {
+                favoriteRequests.remove(requestKey)
+            }
+        }
+    }
+
+    val folderLoadKey = if (showSaved) "saved" else selectedFolder.name
+    LaunchedEffect(email, folderLoadKey, showSaved, reloadKey) {
         isLoading = true
         errorMessage = null
         inbox = null
+        savedMessages = null
 
-        val result = mailService.getFolder(email, selectedFolder)
-
-        result.onSuccess { loadedInbox ->
-            inbox = loadedInbox
-        }
-
-        result.onFailure { exception ->
-            errorMessage = exception.message
-                ?: "Não foi possível carregar a caixa de entrada."
+        if (showSaved) {
+            val result = mailService.getFavorites(email)
+            result.onSuccess { loadedMessages -> savedMessages = loadedMessages }
+            result.onFailure { exception ->
+                errorMessage = exception.message ?: "Não foi possível carregar as mensagens salvas."
+            }
+        } else {
+            val result = mailService.getFolder(email, selectedFolder)
+            result.onSuccess { loadedInbox -> inbox = loadedInbox }
+            result.onFailure { exception ->
+                errorMessage = exception.message ?: "Não foi possível carregar a caixa de entrada."
+            }
         }
 
         isLoading = false
     }
 
     if (selectedMessage != null) {
+        val openMessage = selectedMessage!!
+        val favoriteKey = Triple(email, selectedFolder, openMessage.uid)
         EmailDetailsScreen(
             email = email,
-            message = selectedMessage!!,
+            message = openMessage,
             folder = selectedFolder,
             mailService = mailService,
             darkTheme = darkTheme,
+            isFavoriteLoading = favoriteRequests[favoriteKey] == true,
+            favoriteErrorMessage = favoriteErrors[favoriteKey],
+            onToggleFavorite = {
+                toggleMessageFavorite(openMessage, selectedFolder)
+            },
             onBack = {
                 selectedMessage = null
             }
@@ -336,6 +418,12 @@ fun InboxScreen(
     }
 
     val currentInbox = inbox
+    val displayedMessages = if (showSaved) {
+        savedMessages.orEmpty().map { it.message to it.sourceFolder }
+    } else {
+        currentInbox?.messages.orEmpty().map { it to selectedFolder }
+    }
+    val displayedUnreadCount = displayedMessages.count { !it.first.isRead }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -447,8 +535,9 @@ fun InboxScreen(
                             )
                         },
                         label = { Text(folder.title) },
-                        selected = selectedFolder == folder,
+                        selected = !showSaved && selectedFolder == folder,
                         onClick = {
+                            showSaved = false
                             selectedFolder = folder
                             selectedMessage = null
                             reloadKey++
@@ -456,6 +545,25 @@ fun InboxScreen(
                         },
                         modifier = Modifier.padding(horizontal = 12.dp)
                     )
+                    if (folder == MailFolder.Inbox) {
+                        NavigationDrawerItem(
+                            icon = {
+                                androidx.compose.material3.Icon(
+                                    imageVector = savedStarCheckIcon(),
+                                    contentDescription = null
+                                )
+                            },
+                            label = { Text("Salvos") },
+                            selected = showSaved,
+                            onClick = {
+                                showSaved = true
+                                selectedMessage = null
+                                reloadKey++
+                                coroutineScope.launch { drawerState.close() }
+                            },
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        )
+                    }
                 }
             }
         }
@@ -477,7 +585,7 @@ fun InboxScreen(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = selectedFolder.title,
+                        text = if (showSaved) "Salvos" else selectedFolder.title,
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -506,7 +614,7 @@ fun InboxScreen(
             }
             HorizontalDivider()
 
-            if (currentInbox != null) {
+            if (currentInbox != null || savedMessages != null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -514,18 +622,18 @@ fun InboxScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "${currentInbox.messages.size} mensagens",
+                        text = "${displayedMessages.size} mensagens",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (currentInbox.unseenCount > 0) {
+                    if (displayedUnreadCount > 0) {
                         Spacer(modifier = Modifier.width(8.dp))
                         androidx.compose.material3.Surface(
                             shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.secondaryContainer
                         ) {
                             Text(
-                                text = "${currentInbox.unseenCount} não lidas",
+                                text = "$displayedUnreadCount não lidas",
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer
@@ -534,14 +642,16 @@ fun InboxScreen(
                     }
                 }
 
-                if (currentInbox.messages.isEmpty()) {
+                if (displayedMessages.isEmpty()) {
                     androidx.compose.foundation.layout.Box(
                         modifier = Modifier.fillMaxSize().padding(24.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             androidx.compose.material3.Icon(
-                                imageVector = folderIcons.getValue(selectedFolder),
+                                imageVector = if (showSaved) {
+                                    savedStarCheckIcon()
+                                } else folderIcons.getValue(selectedFolder),
                                 contentDescription = null,
                                 modifier = Modifier.padding(bottom = 16.dp),
                                 tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
@@ -552,7 +662,7 @@ fun InboxScreen(
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Nenhuma mensagem nesta caixa.",
+                                text = if (showSaved) "Nenhuma mensagem salva." else "Nenhuma mensagem nesta caixa.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -566,7 +676,7 @@ fun InboxScreen(
                             .verticalScroll(rememberScrollState())
                             .padding(horizontal = 12.dp, vertical = 4.dp)
                     ) {
-                        currentInbox.messages.reversed().forEach { message ->
+                        displayedMessages.asReversed().forEach { (message, messageFolder) ->
                             androidx.compose.material3.Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -574,7 +684,10 @@ fun InboxScreen(
                                     .semantics {
                                         stateDescription = if (message.isRead) "Lida" else "Não lida"
                                     }
-                                    .clickable { selectedMessage = message },
+                                    .clickable {
+                                        selectedFolder = messageFolder
+                                        selectedMessage = message
+                                    },
                                 shape = MaterialTheme.shapes.large,
                                 color = if (message.isRead) {
                                     MaterialTheme.colorScheme.surface
@@ -615,63 +728,92 @@ fun InboxScreen(
                                         }
                                     }
                                     Spacer(modifier = Modifier.width(14.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
+                                    androidx.compose.foundation.layout.Box(
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Column(modifier = Modifier.fillMaxWidth()) {
                                             Text(
                                                 text = message.senders.firstOrNull()?.name
                                                     ?: message.senders.firstOrNull()?.email
                                                     ?: "Remetente desconhecido",
-                                                modifier = Modifier.weight(1f),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(end = 48.dp),
                                                 style = if (message.isRead) MaterialTheme.typography.bodyMedium
                                                     else MaterialTheme.typography.titleSmall,
                                                 color = MaterialTheme.colorScheme.onSurface,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
+                                            Spacer(modifier = Modifier.height(5.dp))
                                             Text(
-                                                text = message.relativeDate,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                text = message.subject.ifBlank { "(Sem assunto)" },
+                                                style = if (message.isRead) MaterialTheme.typography.bodyMedium
+                                                    else MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
-                                        }
-                                        Spacer(modifier = Modifier.height(5.dp))
-                                        Text(
-                                            text = message.subject.ifBlank { "(Sem assunto)" },
-                                            style = if (message.isRead) MaterialTheme.typography.bodyMedium
-                                                else MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            if (message.hasAttachment) {
-                                                androidx.compose.material3.Icon(
-                                                    imageVector = attachmentIcon,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.padding(end = 4.dp),
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                if (message.hasAttachment) {
+                                                    androidx.compose.material3.Icon(
+                                                        imageVector = attachmentIcon,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.padding(end = 4.dp),
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                Text(
+                                                    text = if (message.hasAttachment) "Anexo" else "Toque para abrir mensagem",
+                                                    modifier = Modifier.weight(1f),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
-                                            }
-                                            Text(
-                                                text = if (message.hasAttachment) "Anexo" else "Toque para abrir mensagem",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            if (!message.isRead) {
+                                                if (!message.isRead) {
+                                                    Spacer(modifier = Modifier.width(8.dp))
+                                                    androidx.compose.foundation.layout.Box(
+                                                        modifier = Modifier
+                                                            .padding(start = 2.dp)
+                                                            .width(7.dp)
+                                                            .height(7.dp)
+                                                            .background(MaterialTheme.colorScheme.primary, androidx.compose.foundation.shape.CircleShape)
+                                                    )
+                                                }
                                                 Spacer(modifier = Modifier.width(8.dp))
-                                                androidx.compose.foundation.layout.Box(
-                                                    modifier = Modifier
-                                                        .padding(start = 2.dp)
-                                                        .width(7.dp)
-                                                        .height(7.dp)
-                                                        .background(MaterialTheme.colorScheme.primary, androidx.compose.foundation.shape.CircleShape)
+                                                Text(
+                                                    text = message.relativeDate,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            favoriteErrors[
+                                                Triple(email, messageFolder, message.uid)
+                                            ]?.let { favoriteError ->
+                                                Text(
+                                                    text = favoriteError,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.error
                                                 )
                                             }
                                         }
+                                        FavoriteButton(
+                                            isFavorite = message.isFlagged,
+                                            isLoading = favoriteRequests[
+                                                Triple(email, messageFolder, message.uid)
+                                            ] == true,
+                                            onClick = {
+                                                toggleMessageFavorite(message, messageFolder)
+                                            },
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .offset(y = (-14).dp)
+                                        )
                                     }
                                 }
                             }
@@ -808,6 +950,9 @@ fun EmailDetailsScreen(
     folder: MailFolder,
     mailService: SOGoMailService,
     darkTheme: Boolean,
+    isFavoriteLoading: Boolean,
+    favoriteErrorMessage: String?,
+    onToggleFavorite: () -> Unit,
     onBack: () -> Unit
 ) {
     var isLoading by remember {
@@ -918,6 +1063,10 @@ fun EmailDetailsScreen(
         emailResourceBaseUrl = details?.messageUrl,
         isLoading = isLoading,
         errorMessage = errorMessage,
+        isFavorite = message.isFlagged,
+        isFavoriteLoading = isFavoriteLoading,
+        favoriteErrorMessage = favoriteErrorMessage,
+        onToggleFavorite = onToggleFavorite,
         attachments = attachments,
         email = email,
         mailService = mailService,

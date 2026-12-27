@@ -45,6 +45,10 @@ fun EmailMessageScreen(
     darkTheme: Boolean,
     isLoading: Boolean,
     errorMessage: String?,
+    isFavorite: Boolean,
+    isFavoriteLoading: Boolean,
+    favoriteErrorMessage: String?,
+    onToggleFavorite: () -> Unit,
     attachments: List<EmailPart>,
     email: String,
     mailService: SOGoMailService,
@@ -124,6 +128,20 @@ fun EmailMessageScreen(
                             )
                         }
                     }
+                    FavoriteButton(
+                        isFavorite = isFavorite,
+                        isLoading = isFavoriteLoading,
+                        onClick = onToggleFavorite
+                    )
+                }
+
+                favoriteErrorMessage?.let { error ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
                 }
 
                 if (recipients.isNotEmpty()) {

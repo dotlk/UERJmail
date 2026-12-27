@@ -5,6 +5,7 @@ import com.uerjmail.data.parser.SOGoEmailParser
 import com.uerjmail.data.parser.SOGoInboxParser
 import com.uerjmail.domain.model.EmailDetails
 import com.uerjmail.domain.model.EmailPart
+import com.uerjmail.domain.model.FavoriteMessage
 import com.uerjmail.domain.model.Inbox
 import com.uerjmail.domain.model.MailFolder
 import io.ktor.client.HttpClient
@@ -26,7 +27,8 @@ class SOGoMailService(
 ) {
     suspend fun getFolder(
         email: String,
-        folder: MailFolder
+        folder: MailFolder,
+        flaggedOnly: Int? = null
     ): Result<Inbox> {
         return try {
             val username = email.trim()
@@ -59,7 +61,8 @@ class SOGoMailService(
                         sortingAttributes = SortingAttributes(
                             sort = "arrival",
                             asc = 0
-                        )
+                        ),
+                        flaggedOnly = flaggedOnly
                     )
                 )
             }
@@ -88,6 +91,32 @@ class SOGoMailService(
             }
 
             Result.success(SOGoInboxParser.parse(responseBody))
+        } catch (exception: Exception) {
+            Result.failure(exception)
+        }
+    }
+
+    suspend fun getFavorites(email: String): Result<List<FavoriteMessage>> {
+        return try {
+            val favorites = mutableListOf<FavoriteMessage>()
+            for (folder in MailFolder.entries) {
+                // Older SOGo versions may reject flaggedOnly; retry the normal folder request.
+                val folderInbox = getFolder(email, folder, flaggedOnly = 1)
+                    .getOrElse {
+                        getFolder(email, folder).getOrElse { exception ->
+                            return Result.failure(exception)
+                        }
+                    }
+
+                folderInbox.messages
+                    .asSequence()
+                    .filter { it.isFlagged }
+                    .forEach { message ->
+                        favorites.add(FavoriteMessage(message, folder))
+                    }
+            }
+
+            Result.success(favorites.toList())
         } catch (exception: Exception) {
             Result.failure(exception)
         }
@@ -132,6 +161,43 @@ class SOGoMailService(
             Result.success(
                 SOGoEmailParser.parse(responseBody).copy(messageUrl = emailUrl)
             )
+        } catch (exception: Exception) {
+            Result.failure(exception)
+        }
+    }
+
+    suspend fun setMessageFlagged(
+        email: String,
+        uid: Long,
+        folder: MailFolder,
+        isFlagged: Boolean
+    ): Result<Unit> {
+        return try {
+            val action = if (isFlagged) {
+                "markMessageFlagged"
+            } else {
+                "markMessageUnflagged"
+            }
+            val messageActionUrl =
+                "$BASE_URL/SOGo/so/${email.trim()}/Mail/0/${folder.routeName}/$uid/$action"
+
+            val csrfCookie = client.cookies(messageActionUrl).firstOrNull {
+                it.name.equals("XSRF-TOKEN", ignoreCase = true)
+            } ?: return Result.failure(Exception("Cookie CSRF não encontrado."))
+
+            val response = client.post(messageActionUrl) {
+                header("X-XSRF-TOKEN", csrfCookie.value)
+            }
+
+            if (response.status.value !in 200..299) {
+                Result.failure(
+                    Exception(
+                        "Falha ao atualizar favorito: HTTP ${response.status.value}"
+                    )
+                )
+            } else {
+                Result.success(Unit)
+            }
         } catch (exception: Exception) {
             Result.failure(exception)
         }
@@ -304,7 +370,8 @@ class SOGoMailService(
 
     @Serializable
     private data class InboxRequest(
-        val sortingAttributes: SortingAttributes
+        val sortingAttributes: SortingAttributes,
+        val flaggedOnly: Int? = null
     )
 
     @Serializable
