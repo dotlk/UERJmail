@@ -6,6 +6,7 @@ import com.uerjmail.data.parser.SOGoInboxParser
 import com.uerjmail.domain.model.EmailDetails
 import com.uerjmail.domain.model.EmailPart
 import com.uerjmail.domain.model.Inbox
+import com.uerjmail.domain.model.MailFolder
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.cookies.cookies
 import io.ktor.client.request.get
@@ -23,13 +24,16 @@ import kotlin.io.encoding.ExperimentalEncodingApi
 class SOGoMailService(
     private val client: HttpClient
 ) {
-    suspend fun getInbox(email: String): Result<Inbox> {
+    suspend fun getFolder(
+        email: String,
+        folder: MailFolder
+    ): Result<Inbox> {
         return try {
             val username = email.trim()
-            val inboxUrl =
-                "$BASE_URL/SOGo/so/$username/Mail/0/folderINBOX/view"
+            val folderUrl =
+                "$BASE_URL/SOGo/so/$username/Mail/0/${folder.routeName}/view"
 
-            val sessionCookies = client.cookies(inboxUrl)
+            val sessionCookies = client.cookies(folderUrl)
 
             val csrfCookie = sessionCookies.firstOrNull {
                 it.name.equals("XSRF-TOKEN", ignoreCase = true)
@@ -46,7 +50,7 @@ class SOGoMailService(
                 )
             }
 
-            val response = client.post(inboxUrl) {
+            val response = client.post(folderUrl) {
                 contentType(ContentType.Application.Json)
                 header("X-XSRF-TOKEN", csrfCookie.value)
 
@@ -60,12 +64,25 @@ class SOGoMailService(
                 )
             }
 
+            if (response.status.value == 204) {
+                return Result.success(emptyFolder())
+            }
+
             val responseBody = response.bodyAsText()
 
             if (response.status.value !in 200..299) {
                 return Result.failure(
                     Exception(
-                        "Falha ao carregar caixa de entrada: HTTP ${response.status.value}"
+                        "Falha ao carregar ${folder.title.lowercase()}: HTTP ${response.status.value}"
+                    )
+                )
+            }
+
+            if (responseBody.isBlank()) {
+                return Result.failure(
+                    Exception(
+                        "Resposta vazia ao carregar ${folder.title.lowercase()}: " +
+                            "HTTP ${response.status.value}."
                     )
                 )
             }
@@ -78,12 +95,13 @@ class SOGoMailService(
 
     suspend fun getEmailDetails(
         email: String,
-        uid: Long
+        uid: Long,
+        folder: MailFolder
     ): Result<EmailDetails> {
         return try {
             val username = email.trim()
             val emailUrl =
-                "$BASE_URL/SOGo/so/$username/Mail/0/folderINBOX/$uid/view"
+                "$BASE_URL/SOGo/so/$username/Mail/0/${folder.routeName}/$uid/view"
 
             val sessionCookies = client.cookies(emailUrl)
 
@@ -268,6 +286,18 @@ class SOGoMailService(
             rawUrl.startsWith("/") -> "$BASE_URL$rawUrl"
             else -> null
         }
+    }
+
+    private fun emptyFolder(): Inbox {
+        return Inbox(
+            maxQuota = 0L,
+            usedSpace = 0L,
+            messages = emptyList(),
+            threaded = false,
+            syncToken = "",
+            unseenCount = 0,
+            uids = emptyList()
+        )
     }
 
     @Serializable

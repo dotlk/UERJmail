@@ -5,3 +5,8 @@ local.properties
 *.iml
 .DS_Store
 *.hprof
+.agents/
+.codex/
+/AGENTS.md
+references/
+.gradle-user-home/

@@ -11,13 +11,16 @@ object SOGoInboxParser {
 
     fun parse(json: String): Inbox {
         val root = Json.parseToJsonElement(json).jsonObject
+        val headers = root["headers"] as? JsonArray
+            ?: throw IllegalArgumentException(
+                "Resposta do SOGo sem lista de cabeçalhos."
+            )
+
+        if (headers.isEmpty()) {
+            return parseEmptyFolder(root)
+        }
 
         val quotas = root.getValue("quotas").jsonObject
-        val headers = root.getValue("headers").jsonArray
-
-        require(headers.isNotEmpty()) {
-            "Resposta do SOGo sem cabeçalho."
-        }
 
         // A posição 0 contém os nomes das colunas.
         // Cada posição seguinte contém uma mensagem.
@@ -58,6 +61,42 @@ object SOGoInboxParser {
                 it.jsonPrimitive.long
             }
         )
+    }
+
+    private fun parseEmptyFolder(root: JsonObject): Inbox {
+        val quotas = root["quotas"] as? JsonObject
+
+        return emptyInbox().copy(
+            maxQuota = quotas?.longValueOrDefault("maxQuota", 0L) ?: 0L,
+            usedSpace = quotas?.longValueOrDefault("usedSpace", 0L) ?: 0L,
+            threaded = (root["threaded"] as? JsonPrimitive)?.intOrNull == 1,
+            syncToken = (root["syncToken"] as? JsonPrimitive)
+                ?.contentOrNull
+                .orEmpty(),
+            unseenCount = (root["unseenCount"] as? JsonPrimitive)?.intOrNull ?: 0
+        )
+    }
+
+    private fun emptyInbox(): Inbox {
+        return Inbox(
+            maxQuota = 0L,
+            usedSpace = 0L,
+            messages = emptyList(),
+            threaded = false,
+            syncToken = "",
+            unseenCount = 0,
+            uids = emptyList()
+        )
+    }
+
+    private fun JsonObject.longValueOrDefault(
+        key: String,
+        default: Long
+    ): Long {
+        return (this[key] as? JsonPrimitive)
+            ?.content
+            ?.toLongOrNull()
+            ?: default
     }
 
     private fun parseAddresses(element: JsonElement): List<EmailAddress> {

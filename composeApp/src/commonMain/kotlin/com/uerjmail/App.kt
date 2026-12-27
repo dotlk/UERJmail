@@ -4,20 +4,28 @@ package com.uerjmail
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.material3.DrawerValue
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,6 +40,7 @@ import com.uerjmail.data.remote.SOGoAuthService
 import com.uerjmail.data.remote.SOGoMailService
 import com.uerjmail.domain.model.EmailMessage
 import com.uerjmail.domain.model.Inbox
+import com.uerjmail.domain.model.MailFolder
 import com.uerjmail.ui.EmailAttachments
 import com.uerjmail.ui.ExternalImageLoader
 import com.uerjmail.ui.HtmlEmailViewer
@@ -234,11 +243,19 @@ fun InboxScreen(
         mutableStateOf<EmailMessage?>(null)
     }
 
-    LaunchedEffect(email, reloadKey) {
+    var selectedFolder by remember {
+        mutableStateOf(MailFolder.Inbox)
+    }
+
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val coroutineScope = rememberCoroutineScope()
+
+    LaunchedEffect(email, selectedFolder, reloadKey) {
         isLoading = true
         errorMessage = null
+        inbox = null
 
-        val result = mailService.getInbox(email)
+        val result = mailService.getFolder(email, selectedFolder)
 
         result.onSuccess { loadedInbox ->
             inbox = loadedInbox
@@ -256,6 +273,7 @@ fun InboxScreen(
         EmailDetailsScreen(
             email = email,
             message = selectedMessage!!,
+            folder = selectedFolder,
             mailService = mailService,
             onBack = {
                 selectedMessage = null
@@ -266,134 +284,165 @@ fun InboxScreen(
 
     val currentInbox = inbox
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(20.dp)
-    ) {
-        Text(
-            text = "UERJ Mail",
-            fontSize = 28.sp,
-            color = MaterialTheme.colorScheme.primary
-        )
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp)
+                ) {
+                    Text(
+                        text = "UERJ Mail",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text("Olá, $displayName")
+                    Text(email, style = MaterialTheme.typography.bodySmall)
+                    Spacer(modifier = Modifier.height(20.dp))
+                }
 
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Text(
-            text = "Olá, $displayName",
-            style = MaterialTheme.typography.titleMedium
-        )
-
-        Text(
-            text = email,
-            style = MaterialTheme.typography.bodySmall
-        )
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        Button(
-            onClick = {
-                reloadKey++
-            },
-            enabled = !isLoading,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Atualizar caixa de entrada")
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        if (currentInbox != null) {
-            Text(
-                text = "Caixa de entrada",
-                style = MaterialTheme.typography.titleLarge
-            )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Text(
-                text = "${currentInbox.messages.size} mensagens · " +
-                        "${currentInbox.unseenCount} não lidas",
-                style = MaterialTheme.typography.bodySmall
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            HorizontalDivider()
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-            ) {
-                currentInbox.messages.reversed().forEach { message ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                selectedMessage = message
+                MailFolder.entries.forEach { folder ->
+                    NavigationDrawerItem(
+                        label = { Text(folder.title) },
+                        selected = selectedFolder == folder,
+                        onClick = {
+                            selectedFolder = folder
+                            selectedMessage = null
+                            reloadKey++
+                            coroutineScope.launch {
+                                drawerState.close()
                             }
-                            .padding(vertical = 12.dp)
-                    ) {
-                        Text(
-                            text = message.subject.ifBlank {
-                                "(Sem assunto)"
-                            },
-                            style = MaterialTheme.typography.titleMedium,
-                            color = if (message.isRead) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            }
-                        )
-
-                        Spacer(modifier = Modifier.height(4.dp))
-
-                        Text(
-                            text = message.senders.firstOrNull()?.name
-                                ?: message.senders.firstOrNull()?.email
-                                ?: "Remetente desconhecido",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-
-                        Spacer(modifier = Modifier.height(4.dp))
-
-                        Text(
-                            text = buildString {
-                                append(message.relativeDate)
-
-                                if (message.hasAttachment) {
-                                    append(" · Anexo")
-                                }
-
-                                if (!message.isRead) {
-                                    append(" · Não lida")
-                                }
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    HorizontalDivider()
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    )
                 }
             }
-        } else if (isLoading) {
-            CircularProgressIndicator(
-                modifier = Modifier.align(Alignment.CenterHorizontally)
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Text("Buscando mensagens...")
         }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(20.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = {
+                        coroutineScope.launch {
+                            drawerState.open()
+                        }
+                    },
+                    modifier = Modifier.defaultMinSize(minWidth = 48.dp)
+                ) {
+                    Text("☰")
+                }
 
-        if (errorMessage != null) {
-            Text(
-                text = errorMessage!!,
-                color = MaterialTheme.colorScheme.error
-            )
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Text(
+                    text = selectedFolder.title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Button(
+                onClick = { reloadKey++ },
+                enabled = !isLoading,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Atualizar ${selectedFolder.title.lowercase()}")
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            if (currentInbox != null) {
+                Text(
+                    text = "${currentInbox.messages.size} mensagens · " +
+                            "${currentInbox.unseenCount} não lidas",
+                    style = MaterialTheme.typography.bodySmall
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+                HorizontalDivider()
+
+                if (currentInbox.messages.isEmpty()) {
+                    Text(
+                        text = "Nenhuma mensagem nesta caixa.",
+                        modifier = Modifier.padding(top = 24.dp),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        currentInbox.messages.reversed().forEach { message ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        selectedMessage = message
+                                    }
+                                    .padding(vertical = 12.dp)
+                            ) {
+                                Text(
+                                    text = message.subject.ifBlank {
+                                        "(Sem assunto)"
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = if (message.isRead) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    }
+                                )
+
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = message.senders.firstOrNull()?.name
+                                        ?: message.senders.firstOrNull()?.email
+                                        ?: "Remetente desconhecido",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = buildString {
+                                        append(message.relativeDate)
+                                        if (message.hasAttachment) append(" · Anexo")
+                                        if (!message.isRead) append(" · Não lida")
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            HorizontalDivider()
+                        }
+                    }
+                }
+            } else if (isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Text("Buscando mensagens...")
+            }
+
+            if (errorMessage != null) {
+                Text(
+                    text = errorMessage!!,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
         }
     }
 }
@@ -402,6 +451,7 @@ fun InboxScreen(
 fun EmailDetailsScreen(
     email: String,
     message: EmailMessage,
+    folder: MailFolder,
     mailService: SOGoMailService,
     onBack: () -> Unit
 ) {
@@ -421,7 +471,7 @@ fun EmailDetailsScreen(
         mutableStateOf<String?>(null)
     }
 
-    LaunchedEffect(email, message.uid) {
+    LaunchedEffect(email, message.uid, folder) {
         isLoading = true
         errorMessage = null
         emailDetails = null
@@ -429,7 +479,8 @@ fun EmailDetailsScreen(
 
         val result = mailService.getEmailDetails(
             email = email,
-            uid = message.uid
+            uid = message.uid,
+            folder = folder
         )
 
         result.onSuccess { details ->
