@@ -380,6 +380,7 @@ fun InboxScreen(
     }
 
     var showUnreadOnly by remember { mutableStateOf(false) }
+    var visibleMessageLimit by remember { mutableIntStateOf(30) }
     var showSaved by remember { mutableStateOf(false) }
     var savedMessages by remember { mutableStateOf<List<FavoriteMessage>?>(null) }
 
@@ -509,10 +510,8 @@ fun InboxScreen(
     }
 
     val folderLoadKey = if (showSaved) "saved" else selectedFolder.name
-    LaunchedEffect(folderLoadKey) {
-        inboxListState.scrollToItem(0)
-    }
-    LaunchedEffect(showUnreadOnly) {
+    LaunchedEffect(folderLoadKey, showUnreadOnly) {
+        visibleMessageLimit = 30
         inboxListState.scrollToItem(0)
     }
 
@@ -574,6 +573,7 @@ fun InboxScreen(
     val displayedUnreadCount = displayedMessages.count { !it.first.isRead }
     val unreadMessages = displayedMessages.filter { !it.first.isRead }
     val filteredMessages = if (showUnreadOnly) unreadMessages else displayedMessages
+    val visibleMessages = filteredMessages.asReversed().take(visibleMessageLimit)
 
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -839,7 +839,7 @@ fun InboxScreen(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                     ) {
                         items(
-                            items = filteredMessages.asReversed(),
+                            items = visibleMessages,
                             key = { (message, messageFolder) ->
                                 "${messageFolder.routeName}:${message.uid}"
                             }
@@ -989,6 +989,18 @@ fun InboxScreen(
                                                 .offset(y = (-14).dp)
                                         )
                                     }
+                                }
+                            }
+                        }
+                        if (visibleMessages.size < filteredMessages.size) {
+                            item(key = "load_more_messages") {
+                                Button(
+                                    onClick = { visibleMessageLimit += 30 },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 12.dp)
+                                ) {
+                                    Text("Carregar mais")
                                 }
                             }
                         }
