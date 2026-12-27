@@ -6,6 +6,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -13,14 +14,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -40,11 +46,17 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.text.KeyboardOptions
@@ -137,13 +149,30 @@ fun LoginScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     val coroutineScope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val keyboardVisible = rememberKeyboardVisible()
+    val emailBringIntoViewRequester = remember { BringIntoViewRequester() }
+    val passwordBringIntoViewRequester = remember { BringIntoViewRequester() }
+    var emailIsFocused by remember { mutableStateOf(false) }
+    var passwordIsFocused by remember { mutableStateOf(false) }
+    val compactForInput = keyboardVisible && (emailIsFocused || passwordIsFocused)
+
+    LaunchedEffect(keyboardVisible, emailIsFocused) {
+        if (keyboardVisible && emailIsFocused) emailBringIntoViewRequester.bringIntoView()
+    }
+    LaunchedEffect(keyboardVisible, passwordIsFocused) {
+        if (keyboardVisible && passwordIsFocused) passwordBringIntoViewRequester.bringIntoView()
+    }
 
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
+            .imePadding()
             .background(MaterialTheme.colorScheme.background)
     ) {
         val viewportHeight = maxHeight
+        val viewportWidth = maxWidth
         Column(
             modifier = Modifier.fillMaxSize()
         ) {
@@ -157,13 +186,23 @@ fun LoginScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = (viewportHeight - 56.dp).coerceAtLeast(0.dp))
-                        .padding(horizontal = 24.dp, vertical = 32.dp),
+                        .heightIn(
+                            min = (viewportHeight - (if (compactForInput) 16.dp else 56.dp))
+                                .coerceAtLeast(0.dp)
+                        )
+                        .padding(
+                            horizontal = if (viewportWidth < 360.dp) 16.dp else 24.dp,
+                            vertical = if (compactForInput) 8.dp else 32.dp
+                        ),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    LoginBrand()
-                    Spacer(modifier = Modifier.height(32.dp))
+                    if (compactForInput) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                    } else {
+                        LoginBrand()
+                        Spacer(modifier = Modifier.height(32.dp))
+                    }
 
                     Card(
             modifier = Modifier.fillMaxWidth(),
@@ -172,7 +211,9 @@ fun LoginScreen(
             elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
         ) {
             Column(
-                modifier = Modifier.padding(22.dp),
+                modifier = Modifier.padding(
+                    if (viewportWidth < 360.dp) 16.dp else 22.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text(
@@ -189,29 +230,54 @@ fun LoginScreen(
                     value = email,
                     onValueChange = {
                         email = it
-                        errorMessage = null
+                        if (errorMessage != null) errorMessage = null
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewRequester(emailBringIntoViewRequester)
+                        .onFocusChanged { emailIsFocused = it.isFocused },
                     label = { Text("E-mail institucional") },
                     placeholder = { Text("seuemail@graduacao.uerj.br") },
                     shape = RoundedCornerShape(16.dp),
                     singleLine = true,
+                    maxLines = 1,
                     enabled = !isLoading,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email)
+                    textStyle = if (viewportWidth < 360.dp) {
+                        MaterialTheme.typography.bodyMedium
+                    } else {
+                        MaterialTheme.typography.bodyLarge
+                    },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Email,
+                        imeAction = ImeAction.Next
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                    )
                 )
                 OutlinedTextField(
                     value = password,
                     onValueChange = {
                         password = it
-                        errorMessage = null
+                        if (errorMessage != null) errorMessage = null
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .bringIntoViewRequester(passwordBringIntoViewRequester)
+                        .onFocusChanged { passwordIsFocused = it.isFocused },
                     label = { Text("Senha") },
                     shape = RoundedCornerShape(16.dp),
                     singleLine = true,
                     enabled = !isLoading,
                     visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+                    textStyle = MaterialTheme.typography.bodyLarge,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Password,
+                        imeAction = ImeAction.Done
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = { keyboardController?.hide() }
+                    )
                 )
                 Button(
                     onClick = {
@@ -266,11 +332,13 @@ fun LoginScreen(
             }
                 }
             }
-            DeveloperSignature(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 16.dp)
-            )
+            if (!compactForInput) {
+                DeveloperSignature(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 16.dp)
+                )
+            }
         }
     }
 }
@@ -754,14 +822,18 @@ fun InboxScreen(
                         }
                     }
                 } else {
-                    Column(
+                    LazyColumn(
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                     ) {
-                        displayedMessages.asReversed().forEach { (message, messageFolder) ->
+                        items(
+                            items = displayedMessages.asReversed(),
+                            key = { (message, messageFolder) ->
+                                "${messageFolder.routeName}:${message.uid}"
+                            }
+                        ) { (message, messageFolder) ->
                             androidx.compose.material3.Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
