@@ -11,6 +11,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -85,7 +86,7 @@ fun EmailAttachments(
                 else -> AttachmentIcons.Paperclip
             }
 
-            Row(
+            Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(enabled = downloadingFilename == null) {
@@ -117,11 +118,17 @@ fun EmailAttachments(
                                 downloadingFilename = null
                             }
                         }
-                    }
-                    .padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    },
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.62f)
             ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                 if (isDownloading) {
                     CircularProgressIndicator(
                         modifier = Modifier.padding(4.dp),
@@ -148,7 +155,7 @@ fun EmailAttachments(
                         attachment.size
                             ?.takeIf { it.isNotBlank() }
                             ?.let { "$it bytes" }
-                    ).joinToString(" · ")
+                    ).joinToString(" \u00B7 ")
 
                     if (details.isNotBlank()) {
                         Text(
@@ -171,6 +178,7 @@ fun EmailAttachments(
                         attachment = attachment,
                         mailService = mailService
                     )
+                }
                 }
             }
         }
