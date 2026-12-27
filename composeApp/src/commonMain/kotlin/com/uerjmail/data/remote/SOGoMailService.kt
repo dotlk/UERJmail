@@ -269,6 +269,71 @@ class SOGoMailService(
         }
     }
 
+    suspend fun moveMessagesToInbox(
+        email: String,
+        uids: List<Long>
+    ): Result<Unit> {
+        if (uids.isEmpty()) return Result.success(Unit)
+
+        return try {
+            val moveUrl =
+                "$BASE_URL/SOGo/so/${email.trim()}/Mail/0/${MailFolder.Trash.routeName}/moveMessages"
+            val csrfCookie = client.cookies(moveUrl).firstOrNull {
+                it.name.equals("XSRF-TOKEN", ignoreCase = true)
+            } ?: return Result.failure(Exception("Cookie CSRF nÃ£o encontrado."))
+
+            val response = client.post(moveUrl) {
+                contentType(ContentType.Application.Json)
+                header("X-XSRF-TOKEN", csrfCookie.value)
+                setBody(
+                    MoveMessagesRequest(
+                        uids = uids.distinct(),
+                        folder = "/0/${MailFolder.Inbox.routeName}"
+                    )
+                )
+            }
+
+            if (response.status.value !in 200..299) {
+                val responseBody = response.bodyAsText()
+                val safeDetails = sanitizeMoveErrorDetails(responseBody, email)
+                val detailsSuffix = if (safeDetails.isBlank()) "" else " Detalhes: $safeDetails"
+                Result.failure(
+                    Exception(
+                        "Falha ao recuperar mensagens: HTTP ${response.status.value}.$detailsSuffix"
+                    )
+                )
+            } else {
+                Result.success(Unit)
+            }
+        } catch (exception: Exception) {
+            Result.failure(exception)
+        }
+    }
+
+    suspend fun emptyTrash(email: String): Result<Unit> {
+        return try {
+            val emptyTrashUrl =
+                "$BASE_URL/SOGo/so/${email.trim()}/Mail/0/${MailFolder.Trash.routeName}/emptyTrash"
+            val csrfCookie = client.cookies(emptyTrashUrl).firstOrNull {
+                it.name.equals("XSRF-TOKEN", ignoreCase = true)
+            } ?: return Result.failure(Exception("Cookie CSRF nÃ£o encontrado."))
+
+            val response = client.post(emptyTrashUrl) {
+                header("X-XSRF-TOKEN", csrfCookie.value)
+            }
+
+            if (response.status.value !in 200..299) {
+                Result.failure(
+                    Exception("Falha ao esvaziar a Lixeira: HTTP ${response.status.value}")
+                )
+            } else {
+                Result.success(Unit)
+            }
+        } catch (exception: Exception) {
+            Result.failure(exception)
+        }
+    }
+
     suspend fun downloadAttachment(
         attachment: EmailPart
     ): Result<ByteArray> {
@@ -446,6 +511,12 @@ class SOGoMailService(
     )
 
     @Serializable
+    private data class MoveMessagesRequest(
+        val uids: List<Long>,
+        val folder: String
+    )
+
+    @Serializable
     private data class SortingAttributes(
         val sort: String,
         val asc: Int
@@ -454,4 +525,18 @@ class SOGoMailService(
     companion object {
         private const val BASE_URL = "https://webmail.uerj.br"
     }
+}
+
+private fun sanitizeMoveErrorDetails(body: String, email: String): String {
+    val withoutMarkup = body
+        .replace(Regex("(?is)<(script|style)\\b[^>]*>.*?</\\1>"), " ")
+        .replace(Regex("(?s)<[^>]*>"), " ")
+        .let { text ->
+            if (email.isBlank()) text else text.replace(email.trim(), "[e-mail]", ignoreCase = true)
+        }
+        .replace(
+            Regex("""(?i)\b(password|passwd|senha|authorization|cookie|token)\b["']?\s*[:=]\s*["']?[^"'\s,;&<>]+""")
+        ) { match -> "${match.groupValues[1]}=[redigido]" }
+
+    return withoutMarkup.replace(Regex("\\s+"), " ").trim().take(500)
 }

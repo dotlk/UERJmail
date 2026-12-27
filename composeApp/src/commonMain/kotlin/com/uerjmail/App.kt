@@ -390,6 +390,7 @@ fun InboxScreen(
         mutableStateOf<Set<Pair<MailFolder, Long>>>(emptySet())
     }
     var showBulkDeleteConfirmation by remember { mutableStateOf(false) }
+    var showEmptyTrashConfirmation by remember { mutableStateOf(false) }
     var isBulkActionLoading by remember { mutableStateOf(false) }
     var bulkActionError by remember { mutableStateOf<String?>(null) }
     var isMarkingOpenMessageRead by remember { mutableStateOf(false) }
@@ -673,6 +674,71 @@ fun InboxScreen(
         }
     }
 
+    fun restoreSelectedMessagesToInbox(messages: List<Pair<EmailMessage, MailFolder>>) {
+        if (messages.isEmpty() || isBulkActionLoading) return
+
+        isBulkActionLoading = true
+        bulkActionError = null
+        coroutineScope.launch {
+            try {
+                val uids = messages.map { it.first.uid }.distinct()
+                val result = mailService.moveMessagesToInbox(email, uids)
+                result.onSuccess {
+                    val uidSet = uids.toSet()
+                    inbox = inbox?.copy(
+                        messages = inbox?.messages.orEmpty().filterNot { it.uid in uidSet }
+                    )
+                    savedMessages = savedMessages?.filterNot { favorite ->
+                        favorite.sourceFolder == MailFolder.Trash && favorite.message.uid in uidSet
+                    }
+                    selectedMessageKeys = emptySet()
+                    bulkActionError = null
+                    reloadKey++
+                }
+                result.onFailure { exception ->
+                    bulkActionError = exception.message
+                        ?: "Não foi possível recuperar as mensagens."
+                }
+            } catch (exception: Exception) {
+                bulkActionError = exception.message
+                    ?: "Não foi possível recuperar as mensagens."
+            } finally {
+                isBulkActionLoading = false
+            }
+        }
+    }
+
+    fun emptyTrash() {
+        if (isBulkActionLoading) return
+
+        isBulkActionLoading = true
+        bulkActionError = null
+        showEmptyTrashConfirmation = false
+        coroutineScope.launch {
+            try {
+                val result = mailService.emptyTrash(email)
+                result.onSuccess {
+                    inbox = inbox?.copy(messages = emptyList())
+                    savedMessages = savedMessages?.filterNot {
+                        it.sourceFolder == MailFolder.Trash
+                    }
+                    selectedMessageKeys = emptySet()
+                    bulkActionError = null
+                    reloadKey++
+                }
+                result.onFailure { exception ->
+                    bulkActionError = exception.message
+                        ?: "Não foi possível esvaziar a Lixeira."
+                }
+            } catch (exception: Exception) {
+                bulkActionError = exception.message
+                    ?: "Não foi possível esvaziar a Lixeira."
+            } finally {
+                isBulkActionLoading = false
+            }
+        }
+    }
+
     val folderLoadKey = if (showSaved) "saved" else selectedFolder.name
     LaunchedEffect(folderLoadKey, showUnreadOnly) {
         visibleMessageLimit = 30
@@ -742,6 +808,7 @@ fun InboxScreen(
         currentInbox?.messages.orEmpty().map { it to selectedFolder }
     }
     val displayedUnreadCount = displayedMessages.count { !it.first.isRead }
+    val isTrashFolder = !showSaved && selectedFolder == MailFolder.Trash
     val unreadMessages = displayedMessages.filter { !it.first.isRead }
     val filteredMessages = if (showUnreadOnly) unreadMessages else displayedMessages
     val visibleMessages = filteredMessages.asReversed().take(visibleMessageLimit)
@@ -979,6 +1046,32 @@ fun InboxScreen(
                     )
                 }
 
+                if (isTrashFolder && selectedMessageKeys.isEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(
+                            onClick = { showEmptyTrashConfirmation = true },
+                            enabled = !isBulkActionLoading
+                        ) {
+                            Text("Esvaziar Lixeira")
+                        }
+                    }
+                    if (selectedMessages.isEmpty()) {
+                        bulkActionError?.let { message ->
+                            Text(
+                                text = message,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+
                 if (selectedMessageKeys.isNotEmpty()) {
                     Row(
                         modifier = Modifier
@@ -998,19 +1091,11 @@ fun InboxScreen(
                             },
                             enabled = !isBulkActionLoading,
                             modifier = Modifier.semantics {
-                                contentDescription = if (allVisibleMessagesSelected) {
-                                    "Desmarcar mensagens exibidas"
-                                } else {
-                                    "Selecionar todas as mensagens exibidas"
-                                }
+                                contentDescription = "Selecionar todas as mensagens exibidas"
                             }
                         )
                         Text(
-                            text = if (allVisibleMessagesSelected) {
-                                "Desmarcar exibidas (${visibleMessages.size})"
-                            } else {
-                                "Selecionar todas (${visibleMessages.size})"
-                            },
+                            text = "Selecionar todas (${visibleMessages.size})",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -1018,41 +1103,74 @@ fun InboxScreen(
                 }
 
                 if (selectedMessageKeys.isNotEmpty() && selectedMessages.isNotEmpty()) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
                     ) {
-                        Text(
-                            text = "${selectedMessages.size} selecionadas",
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        TextButton(
-                            onClick = { markSelectedMessagesRead(selectedMessages) },
-                            enabled = !isBulkActionLoading && selectedMessages.any { !it.first.isRead }
-                        ) {
-                            Text("Marcar como lidas")
-                        }
-                        TextButton(
-                            onClick = {
-                                bulkActionError = null
-                                showBulkDeleteConfirmation = true
-                            },
-                            enabled = !isBulkActionLoading
-                        ) {
-                            Text("Excluir")
+                        if (isTrashFolder) {
+                            Text(
+                                text = "${selectedMessages.size} selecionadas",
+                                modifier = Modifier.padding(vertical = 4.dp),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TextButton(
+                                    onClick = { restoreSelectedMessagesToInbox(selectedMessages) },
+                                    enabled = !isBulkActionLoading
+                                ) {
+                                    Text("Recuperar")
+                                }
+                                TextButton(
+                                    onClick = {
+                                        bulkActionError = null
+                                        showBulkDeleteConfirmation = true
+                                    },
+                                    enabled = !isBulkActionLoading
+                                ) {
+                                    Text("Excluir permanentemente")
+                                }
+                            }
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "${selectedMessages.size} selecionadas",
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                TextButton(
+                                    onClick = { markSelectedMessagesRead(selectedMessages) },
+                                    enabled = !isBulkActionLoading && selectedMessages.any { !it.first.isRead }
+                                ) {
+                                    Text("Marcar como lidas")
+                                }
+                                TextButton(
+                                    onClick = {
+                                        bulkActionError = null
+                                        showBulkDeleteConfirmation = true
+                                    },
+                                    enabled = !isBulkActionLoading
+                                ) {
+                                    Text("Excluir")
+                                }
+                            }
                         }
                     }
                     bulkActionError?.let { message ->
-                        Text(
-                            text = message,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
+                        if (selectedMessages.isNotEmpty()) {
+                            Text(
+                                text = message,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
                 }
 
@@ -1325,14 +1443,21 @@ fun InboxScreen(
             val includesTrash = selectedMessages.any { (_, folder) -> folder == MailFolder.Trash }
             AlertDialog(
                 onDismissRequest = { showBulkDeleteConfirmation = false },
-                title = { Text("Excluir mensagens selecionadas?") },
+                title = {
+                    Text(
+                        if (isTrashFolder) "Excluir permanentemente?"
+                        else "Excluir mensagens selecionadas?"
+                    )
+                },
                 text = {
                     Text(
-                        if (includesTrash) {
+                        when {
+                            isTrashFolder -> "As mensagens selecionadas serão excluídas permanentemente."
+                            includesTrash -> {
                             "As mensagens da Lixeira serão excluídas permanentemente. " +
                                 "As demais serão movidas para a Lixeira."
-                        } else {
-                            "As mensagens selecionadas serão movidas para a Lixeira."
+                            }
+                            else -> "As mensagens selecionadas serão movidas para a Lixeira."
                         }
                     )
                 },
@@ -1341,11 +1466,34 @@ fun InboxScreen(
                         onClick = { deleteSelectedMessages(selectedMessages) },
                         enabled = !isBulkActionLoading
                     ) {
-                        Text("Excluir")
+                        Text(if (isTrashFolder) "Excluir permanentemente" else "Excluir")
                     }
                 },
                 dismissButton = {
                     TextButton(onClick = { showBulkDeleteConfirmation = false }) {
+                        Text("Cancelar")
+                    }
+                }
+            )
+        }
+
+        if (showEmptyTrashConfirmation) {
+            AlertDialog(
+                onDismissRequest = { showEmptyTrashConfirmation = false },
+                title = { Text("Esvaziar Lixeira?") },
+                text = {
+                    Text("Todas as mensagens da Lixeira serão excluídas permanentemente. Esta ação não pode ser desfeita.")
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = { emptyTrash() },
+                        enabled = !isBulkActionLoading
+                    ) {
+                        Text("Esvaziar Lixeira")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showEmptyTrashConfirmation = false }) {
                         Text("Cancelar")
                     }
                 }
