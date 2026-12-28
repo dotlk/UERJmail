@@ -25,7 +25,23 @@ actual fun rememberAttachmentOpener(): AttachmentOpener {
     val context = LocalContext.current
 
     return remember(context) {
-        { attachment, mailService ->
+        { attachment, mailService, localSourceUri ->
+            val localUri = localSourceUri?.let { runCatching { Uri.parse(it) }.getOrNull() }
+            val localOpenResult = if (
+                localUri != null && runCatching {
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(localUri)?.use { true } == true
+                    }
+                }.getOrDefault(false)
+            ) {
+                launchAttachmentViewer(context, localUri, attachment)
+            } else {
+                null
+            }
+
+            if (localOpenResult?.isSuccess == true) {
+                localOpenResult
+            } else {
             val downloadResult = mailService.downloadAttachment(attachment)
 
             downloadResult.fold(
@@ -79,7 +95,33 @@ actual fun rememberAttachmentOpener(): AttachmentOpener {
                     Result.failure(exception)
                 }
             )
+            }
         }
+    }
+}
+
+private fun launchAttachmentViewer(
+    context: Context,
+    uri: Uri,
+    attachment: EmailPart
+): Result<Unit> {
+    val filename = sanitizeFilename(attachment.filename ?: "anexo")
+    val mimeType = resolveMimeType(attachment.contentType, filename)
+    val openIntent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, mimeType)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+
+    return try {
+        context.startActivity(
+            Intent.createChooser(openIntent, "Abrir anexo")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        Result.success(Unit)
+    } catch (exception: ActivityNotFoundException) {
+        Result.failure(Exception("NÃ£o hÃ¡ aplicativo compatÃ­vel para abrir este anexo."))
+    } catch (exception: Exception) {
+        Result.failure(exception.message?.let(::Exception) ?: Exception("NÃ£o foi possÃ­vel abrir o anexo."))
     }
 }
 

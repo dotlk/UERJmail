@@ -77,13 +77,19 @@ import com.uerjmail.data.remote.HttpClientFactory
 import com.uerjmail.data.remote.SOGoAuthService
 import com.uerjmail.data.remote.SOGoMailService
 import com.uerjmail.data.remote.SOGoComposeDraft
+import com.uerjmail.data.remote.SOGoDraftAttachment
 import com.uerjmail.data.remote.SOGoOutgoingMessage
+import com.uerjmail.domain.model.EmailPart
 import com.uerjmail.domain.model.EmailMessage
 import com.uerjmail.domain.model.FavoriteMessage
 import com.uerjmail.domain.model.Inbox
 import com.uerjmail.domain.model.MailFolder
 import com.uerjmail.ui.EmailMessageScreen
 import com.uerjmail.ui.ComposeEmailScreen
+import com.uerjmail.ui.ComposeAttachmentFile
+import com.uerjmail.ui.ComposeAttachmentItem
+import com.uerjmail.ui.rememberComposeAttachmentPicker
+import com.uerjmail.ui.rememberAttachmentOpener
 import com.uerjmail.ui.DeveloperSignature
 import com.uerjmail.ui.ExternalImageLoader
 import com.uerjmail.ui.FavoriteButton
@@ -366,6 +372,7 @@ fun InboxScreen(
     themeIsSystem: Boolean,
     onSetDarkTheme: (Boolean?) -> Unit
 ) {
+    val attachmentOpener = rememberAttachmentOpener()
     var inbox by remember {
         mutableStateOf<Inbox?>(null)
     }
@@ -395,6 +402,11 @@ fun InboxScreen(
     var composeBcc by remember { mutableStateOf("") }
     var composeSubject by remember { mutableStateOf("") }
     var composeBody by remember { mutableStateOf("") }
+    var composeAttachments by remember { mutableStateOf<List<SOGoDraftAttachment>>(emptyList()) }
+    var composeServerAttachments by remember { mutableStateOf<List<SOGoDraftAttachment>>(emptyList()) }
+    var composeLocalAttachmentUris by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var isUploadingComposeAttachments by remember { mutableStateOf(false) }
+    var openingComposeAttachment by remember { mutableStateOf<String?>(null) }
 
     var selectedFolder by remember {
         mutableStateOf(MailFolder.Inbox)
@@ -468,6 +480,9 @@ fun InboxScreen(
         composeBcc = draft.bcc.joinToString(", ")
         composeSubject = draft.subject
         composeBody = composerBodyAsPlainText(draft.text, draft.isHtml)
+        composeAttachments = draft.attachments
+        composeServerAttachments = draft.attachments
+        composeLocalAttachmentUris = emptyMap()
     }
 
     fun hasUnsavedComposeChanges(draft: SOGoComposeDraft): Boolean =
@@ -475,11 +490,37 @@ fun InboxScreen(
             composeCc != draft.cc.joinToString(", ") ||
             composeBcc != draft.bcc.joinToString(", ") ||
             composeSubject != draft.subject ||
-            composeBody != composerBodyAsPlainText(draft.text, draft.isHtml)
+            composeBody != composerBodyAsPlainText(draft.text, draft.isHtml) ||
+            composeAttachments != draft.attachments ||
+            composeServerAttachments != composeAttachments
 
     fun hasNewComposeContent(): Boolean =
         composeTo.isNotBlank() || composeCc.isNotBlank() || composeBcc.isNotBlank() ||
-            composeSubject.isNotBlank() || composeBody.isNotBlank()
+            composeSubject.isNotBlank() || composeBody.isNotBlank() ||
+            composeAttachments.isNotEmpty() || composeServerAttachments.isNotEmpty()
+
+    suspend fun reconcileComposeAttachments(
+        draft: SOGoComposeDraft,
+        keepFilenames: Set<String>
+    ): Boolean {
+        val pendingRemoval = composeServerAttachments.filterNot { it.filename in keepFilenames }
+        for (attachment in pendingRemoval) {
+            var removed = false
+            mailService.removeComposeAttachment(draft, attachment.filename)
+                .onSuccess {
+                    composeServerAttachments = composeServerAttachments.filterNot {
+                        it.filename == attachment.filename
+                    }
+                    removed = true
+                }
+                .onFailure { exception ->
+                    composeErrorMessage = exception.message
+                        ?: "Não foi possível remover ${attachment.filename}."
+                }
+            if (!removed) return false
+        }
+        return true
+    }
 
     fun startComposing() {
         if (isCreatingComposeDraft || composeDraft != null) return
@@ -516,32 +557,74 @@ fun InboxScreen(
     fun closeComposer(saveDraft: Boolean) {
         val draft = composeDraft ?: return
         val hasContent = hasNewComposeContent()
-        if (!saveDraft || (!isEditingExistingDraft && !hasContent)) {
+        if (!saveDraft) {
+            isComposeActionLoading = true
+            composeErrorMessage = null
+            coroutineScope.launch {
+                val keepFilenames = if (isEditingExistingDraft) {
+                    draft.attachments.mapTo(mutableSetOf()) { it.filename }
+                } else {
+                    emptySet()
+                }
+                if (reconcileComposeAttachments(draft, keepFilenames)) {
+                    composeDraft = null
+                    isEditingExistingDraft = false
+                    composeAttachments = emptyList()
+                    composeServerAttachments = emptyList()
+                    composeLocalAttachmentUris = emptyMap()
+                    composeErrorMessage = null
+                }
+                isComposeActionLoading = false
+            }
+            return
+        }
+        if (!isEditingExistingDraft && !hasContent) {
             composeDraft = null
             isEditingExistingDraft = false
+            composeAttachments = emptyList()
+            composeServerAttachments = emptyList()
+            composeLocalAttachmentUris = emptyMap()
             composeErrorMessage = null
             return
         }
         if (isEditingExistingDraft && !hasUnsavedComposeChanges(draft)) {
             composeDraft = null
             isEditingExistingDraft = false
+            composeAttachments = emptyList()
+            composeServerAttachments = emptyList()
+            composeLocalAttachmentUris = emptyMap()
             composeErrorMessage = null
             return
         }
         isComposeActionLoading = true
         composeErrorMessage = null
         coroutineScope.launch {
-            mailService.saveComposeDraft(draft, composeMessageValue())
-                .onSuccess {
+            val keeps = composeAttachments.mapTo(mutableSetOf()) { it.filename }
+            val attachmentsReconciled = reconcileComposeAttachments(draft, keeps)
+            if (attachmentsReconciled) {
+                if (!isEditingExistingDraft && !hasNewComposeContent()) {
                     composeDraft = null
                     isEditingExistingDraft = false
-                    selectedMessage = null
-                    if (selectedFolder == MailFolder.Drafts || showSaved) reloadKey++
+                    composeAttachments = emptyList()
+                    composeServerAttachments = emptyList()
+                    composeLocalAttachmentUris = emptyMap()
+                } else {
+                    mailService.saveComposeDraft(draft, composeMessageValue())
+                        .onSuccess {
+                            composeDraft = null
+                            isEditingExistingDraft = false
+                            composeAttachments = emptyList()
+                            composeServerAttachments = emptyList()
+                            composeLocalAttachmentUris = emptyMap()
+                            selectedMessage = null
+                            if (selectedFolder == MailFolder.Drafts || showSaved) reloadKey++
+                        }
+                        .onFailure { exception ->
+                            composeErrorMessage = exception.message
+                                ?: "Não foi possível salvar o rascunho."
+                        }
                 }
-                .onFailure { exception ->
-                    composeErrorMessage = exception.message
-                        ?: "Não foi possível salvar o rascunho."
-                }
+            }
             isComposeActionLoading = false
         }
     }
@@ -569,23 +652,88 @@ fun InboxScreen(
         isComposeActionLoading = true
         composeErrorMessage = null
         coroutineScope.launch {
-            mailService.sendComposeDraft(draft, message)
+            val keeps = composeAttachments.mapTo(mutableSetOf()) { it.filename }
+            val attachmentsReconciled = reconcileComposeAttachments(draft, keeps)
+            if (attachmentsReconciled) mailService.sendComposeDraft(draft, message)
                 .onSuccess {
                     composeDraft = null
                     isEditingExistingDraft = false
+                    composeAttachments = emptyList()
+                    composeServerAttachments = emptyList()
+                    composeLocalAttachmentUris = emptyMap()
                     selectedMessage = null
-                    composeTo = ""
-                    composeCc = ""
-                    composeBcc = ""
-                    composeSubject = ""
-                    composeBody = ""
-                    reloadKey++
+                    if (selectedFolder == MailFolder.Drafts || showSaved) reloadKey++
                 }
                 .onFailure { exception ->
                     composeErrorMessage = exception.message
                         ?: "Não foi possível enviar a mensagem."
                 }
             isComposeActionLoading = false
+        }
+    }
+
+    val launchComposeAttachmentPicker = rememberComposeAttachmentPicker { files: List<ComposeAttachmentFile> ->
+        val draft = composeDraft
+        if (draft != null && !isUploadingComposeAttachments) {
+            coroutineScope.launch {
+                isUploadingComposeAttachments = true
+                composeErrorMessage = null
+                for (file in files) {
+                    mailService.uploadComposeAttachment(
+                        draft = draft,
+                        filename = file.filename,
+                        mimeType = file.mimeType,
+                        bytes = file.bytes
+                    ).onSuccess { attachment ->
+                        composeAttachments = composeAttachments + attachment
+                        composeServerAttachments = composeServerAttachments + attachment
+                        file.sourceUri?.let { sourceUri ->
+                            composeLocalAttachmentUris = composeLocalAttachmentUris +
+                                (attachment.filename to sourceUri)
+                        }
+                    }.onFailure { exception ->
+                        composeErrorMessage = exception.message
+                            ?: "Não foi possível anexar ${file.filename}."
+                    }
+                }
+                isUploadingComposeAttachments = false
+            }
+        }
+    }
+
+    fun removeComposeAttachment(filename: String) {
+        if (isUploadingComposeAttachments || isComposeActionLoading) return
+        composeAttachments = composeAttachments.filterNot { it.filename == filename }
+        composeLocalAttachmentUris = composeLocalAttachmentUris - filename
+    }
+
+    fun openComposeAttachment(filename: String) {
+        if (isUploadingComposeAttachments || isComposeActionLoading || openingComposeAttachment != null) return
+        val attachment = composeAttachments.firstOrNull { it.filename == filename } ?: return
+        val downloadUrl = attachment.downloadUrl
+        val localSourceUri = composeLocalAttachmentUris[filename]
+        if (localSourceUri.isNullOrBlank() && downloadUrl.isNullOrBlank()) {
+            composeErrorMessage = "Não foi possível abrir o arquivo ${attachment.filename}."
+            return
+        }
+
+        coroutineScope.launch {
+            openingComposeAttachment = filename
+            composeErrorMessage = null
+            attachmentOpener(
+                EmailPart(
+                    contentType = attachment.mimeType,
+                    filename = attachment.filename,
+                    size = attachment.sizeBytes.toString(),
+                    downloadUrl = downloadUrl
+                ),
+                mailService,
+                localSourceUri
+            ).onFailure { exception ->
+                composeErrorMessage = exception.message
+                    ?: "Não foi possível abrir ${attachment.filename}."
+            }
+            openingComposeAttachment = null
         }
     }
 
@@ -951,12 +1099,26 @@ fun InboxScreen(
             bcc = composeBcc,
             subject = composeSubject,
             body = composeBody,
-            isSending = isComposeActionLoading,
+            isSending = isComposeActionLoading || isUploadingComposeAttachments,
             errorMessage = composeErrorMessage,
             isEditingDraft = isEditingExistingDraft,
             hasUnsavedChanges = if (isEditingExistingDraft) {
                 hasUnsavedComposeChanges(draft)
             } else hasNewComposeContent(),
+            attachments = composeAttachments.map { attachment ->
+                ComposeAttachmentItem(
+                    id = attachment.filename,
+                    fileName = attachment.filename,
+                    sizeBytes = attachment.sizeBytes,
+                    mimeType = attachment.mimeType,
+                    canOpen = !attachment.downloadUrl.isNullOrBlank() ||
+                        !composeLocalAttachmentUris[attachment.filename].isNullOrBlank(),
+                    isOpening = openingComposeAttachment == attachment.filename
+                )
+            },
+            onAddAttachment = launchComposeAttachmentPicker,
+            onRemoveAttachment = ::removeComposeAttachment,
+            onOpenAttachment = ::openComposeAttachment,
             onToChange = { composeTo = it; composeErrorMessage = null },
             onCcChange = { composeCc = it; composeErrorMessage = null },
             onBccChange = { composeBcc = it; composeErrorMessage = null },

@@ -7,7 +7,8 @@ import com.uerjmail.domain.model.EmailPart
 
 typealias AttachmentOpener = suspend (
     EmailPart,
-    SOGoMailService
+    SOGoMailService,
+    String?
 ) -> Result<Unit>
 
 @Composable

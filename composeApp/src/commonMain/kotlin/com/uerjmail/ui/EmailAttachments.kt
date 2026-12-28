@@ -95,7 +95,10 @@ fun EmailAttachments(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(enabled = downloadingFilename == null) {
+                    .clickable(
+                        enabled = downloadingFilename == null &&
+                            !attachment.downloadUrl.isNullOrBlank()
+                    ) {
                         pendingAttachment = attachment
                     },
                 shape = MaterialTheme.shapes.medium,
@@ -182,7 +185,8 @@ fun EmailAttachments(
                                 try {
                                     val result = attachmentOpener(
                                         attachmentToDownload,
-                                        mailService
+                                        mailService,
+                                        null
                                     )
                                     result.exceptionOrNull()?.let { exception ->
                                         downloadError = exception.message

@@ -12,11 +12,16 @@ import io.ktor.client.HttpClient
 import io.ktor.client.plugins.cookies.cookies
 import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.parameter
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.client.call.body
 import io.ktor.http.ContentType
+import io.ktor.http.Headers
+import io.ktor.http.HttpHeaders
+import io.ktor.client.request.forms.MultiPartFormDataContent
+import io.ktor.client.request.forms.formData
 import io.ktor.http.contentType
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -24,6 +29,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.booleanOrNull
@@ -41,7 +47,15 @@ data class SOGoComposeDraft(
     val bcc: List<String>,
     val subject: String,
     val text: String,
-    val isHtml: Boolean
+    val isHtml: Boolean,
+    val attachments: List<SOGoDraftAttachment> = emptyList()
+)
+
+data class SOGoDraftAttachment(
+    val filename: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val downloadUrl: String? = null
 )
 
 data class SOGoOutgoingMessage(
@@ -119,7 +133,8 @@ class SOGoMailService(
                     text = editData.stringValue("text"),
                     isHtml = editData["isHTML"]?.jsonPrimitive?.let {
                         it.booleanOrNull ?: (it.intOrNull == 1)
-                    } ?: false
+                    } ?: false,
+                    attachments = editData.attachmentList("attachmentAttrs")
                 )
             )
         } catch (exception: Exception) {
@@ -195,7 +210,8 @@ class SOGoMailService(
                     text = draftData.stringValue("text"),
                     isHtml = draftData["isHTML"]?.jsonPrimitive?.let {
                         it.booleanOrNull ?: (it.intOrNull == 1)
-                    } ?: false
+                    } ?: false,
+                    attachments = draftData.attachmentList("attachmentAttrs")
                 )
             )
         } catch (exception: Exception) {
@@ -222,6 +238,101 @@ class SOGoMailService(
         message = message,
         actionLabel = "Não foi possível enviar a mensagem"
     )
+
+    suspend fun uploadComposeAttachment(
+        draft: SOGoComposeDraft,
+        filename: String,
+        mimeType: String,
+        bytes: ByteArray
+    ): Result<SOGoDraftAttachment> {
+        return try {
+            val uploadUrl = "$BASE_URL/SOGo/so/${draft.email}/Mail/${draft.path}/save"
+            val csrfToken = csrfTokenFor(uploadUrl)
+                ?: return Result.failure(Exception("Cookie CSRF nÃ£o encontrado."))
+            val safeFilename = filename.substringAfterLast('/').substringAfterLast('\\')
+                .replace('"', '_')
+                .replace('\r', '_')
+                .replace('\n', '_')
+                .ifBlank { "anexo" }
+            val fileContentType = runCatching { ContentType.parse(mimeType) }
+                .getOrDefault(ContentType.Application.OctetStream)
+            val response = client.post(uploadUrl) {
+                header("X-XSRF-TOKEN", csrfToken)
+                setBody(
+                    MultiPartFormDataContent(
+                        formData {
+                            append(
+                                key = "attachments",
+                                value = bytes,
+                                headers = Headers.build {
+                                    append(HttpHeaders.ContentType, fileContentType.toString())
+                                    append(
+                                        HttpHeaders.ContentDisposition,
+                                        "form-data; name=\"attachments\"; filename=\"$safeFilename\""
+                                    )
+                                }
+                            )
+                        }
+                    )
+                )
+            }
+            val responseBody = response.bodyAsText()
+            if (response.status.value !in 200..299) {
+                return Result.failure(
+                    sogoActionException("Não foi possível anexar o arquivo", response.status.value, responseBody, draft.email)
+                )
+            }
+            val responseData = parseSogoJson(responseBody)
+            if (responseData?.stringValue("status").equals("failure", ignoreCase = true)) {
+                val serverMessage = sanitizeMoveErrorDetails(
+                    responseData?.stringValue("message").orEmpty(),
+                    draft.email
+                )
+                return Result.failure(Exception(serverMessage.ifBlank { "Não foi possível anexar o arquivo." }))
+            }
+            val uploadedAttachment = responseData
+                ?.attachmentList("lastAttachmentAttrs")
+                ?.lastOrNull()
+                ?: SOGoDraftAttachment(safeFilename, fileContentType.toString(), bytes.size.toLong())
+            Result.success(uploadedAttachment)
+        } catch (exception: Exception) {
+            Result.failure(exception)
+        }
+    }
+
+    suspend fun removeComposeAttachment(
+        draft: SOGoComposeDraft,
+        filename: String
+    ): Result<Unit> {
+        return try {
+            val deleteUrl = "$BASE_URL/SOGo/so/${draft.email}/Mail/${draft.path}/deleteAttachment"
+            val csrfToken = csrfTokenFor(deleteUrl)
+                ?: return Result.failure(Exception("Cookie CSRF nÃ£o encontrado."))
+            val response = client.get(deleteUrl) {
+                parameter("filename", filename)
+                header("X-XSRF-TOKEN", csrfToken)
+            }
+            val responseBody = response.bodyAsText()
+            if (response.status.value !in 200..299) {
+                Result.failure(
+                    sogoActionException("Não foi possível remover o anexo", response.status.value, responseBody, draft.email)
+                )
+            } else {
+                val responseData = parseSogoJson(responseBody)
+                if (responseData?.stringValue("status").equals("failure", ignoreCase = true)) {
+                    val serverMessage = sanitizeMoveErrorDetails(
+                        responseData?.stringValue("message").orEmpty(),
+                        draft.email
+                    )
+                    Result.failure(Exception(serverMessage.ifBlank { "Não foi possível remover o anexo." }))
+                } else {
+                    Result.success(Unit)
+                }
+            }
+        } catch (exception: Exception) {
+            Result.failure(exception)
+        }
+    }
 
     private suspend fun performComposeAction(
         draft: SOGoComposeDraft,
@@ -835,6 +946,25 @@ private fun JsonObject.stringList(key: String): List<String> {
             else -> element.jsonPrimitive.contentOrNull
         }
     }
+}
+
+private fun JsonObject.attachmentList(key: String): List<SOGoDraftAttachment> {
+    val array = runCatching { this[key]?.jsonArray }.getOrNull() ?: return emptyList()
+    return array.mapNotNull { element ->
+        runCatching { element.jsonObject.toDraftAttachment() }.getOrNull()
+    }
+}
+
+private fun JsonObject.toDraftAttachment(): SOGoDraftAttachment? {
+    val filename = stringValue("filename").ifBlank { return null }
+    return SOGoDraftAttachment(
+        filename = filename,
+        mimeType = stringValue("mimetype").ifBlank {
+            stringValue("contentType").ifBlank { "application/octet-stream" }
+        },
+        sizeBytes = stringValue("size").toLongOrNull() ?: 0L,
+        downloadUrl = stringValue("url").takeIf(String::isNotBlank)
+    )
 }
 
 private fun sogoActionException(
