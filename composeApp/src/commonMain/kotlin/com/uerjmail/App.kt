@@ -93,6 +93,7 @@ import com.uerjmail.ui.rememberAttachmentOpener
 import com.uerjmail.ui.DeveloperSignature
 import com.uerjmail.ui.ExternalImageLoader
 import com.uerjmail.ui.FavoriteButton
+import com.uerjmail.ui.SenderAvatar
 import com.uerjmail.ui.savedStarCheckIcon
 import kotlinx.coroutines.launch
 import uerjmail.composeapp.generated.resources.Res
@@ -1708,34 +1709,12 @@ fun InboxScreen(
                                                 }
                                         )
                                     }
-                                    androidx.compose.material3.Surface(
-                                        modifier = Modifier
-                                            .padding(top = 2.dp)
-                                            .size(42.dp),
-                                        shape = androidx.compose.foundation.shape.CircleShape,
-                                        color = if (message.isRead) {
-                                            MaterialTheme.colorScheme.secondaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.primary
-                                        }
-                                    ) {
-                                        androidx.compose.foundation.layout.Box(
-                                            modifier = Modifier.fillMaxSize(),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = (message.senders.firstOrNull()?.name
-                                                    ?: message.senders.firstOrNull()?.email
-                                                    ?: "?").trim().take(1).uppercase(),
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = if (message.isRead) {
-                                                    MaterialTheme.colorScheme.onSecondaryContainer
-                                                } else {
-                                                    MaterialTheme.colorScheme.onPrimary
-                                                }
-                                            )
-                                        }
-                                    }
+                                    SenderAvatar(
+                                        name = message.senders.firstOrNull()?.name,
+                                        email = message.senders.firstOrNull()?.email,
+                                        size = 42.dp,
+                                        modifier = Modifier.padding(top = 2.dp)
+                                    )
                                     Spacer(modifier = Modifier.width(14.dp))
                                     androidx.compose.foundation.layout.Box(
                                         modifier = Modifier.weight(1f)

@@ -22,7 +22,7 @@ fun DeveloperSignature(modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text(
-            text = "Desenvolvido por dotlk",
+            text = "Desenvolvido por Lucas Barros",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
