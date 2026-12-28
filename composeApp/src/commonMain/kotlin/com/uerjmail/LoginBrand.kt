@@ -1,7 +1,5 @@
 package com.uerjmail
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -11,14 +9,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -28,14 +20,6 @@ import uerjmail.composeapp.generated.resources.uerj_logo
 
 @Composable
 fun LoginBrand(modifier: Modifier = Modifier) {
-    var entered by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { entered = true }
-    val scale by animateFloatAsState(
-        targetValue = if (entered) 1f else 0.88f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 220f),
-        label = "login-brand-entry"
-    )
-
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Image(
             painter = painterResource(Res.drawable.uerj_logo),
@@ -43,7 +27,6 @@ fun LoginBrand(modifier: Modifier = Modifier) {
             contentScale = ContentScale.Fit,
             modifier = Modifier
                 .size(width = 108.dp, height = 118.dp)
-                .scale(scale)
         )
         Spacer(Modifier.height(12.dp))
         Text(
