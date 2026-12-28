@@ -78,6 +78,8 @@ import com.uerjmail.data.parser.EmailBodySelector
 import com.uerjmail.data.remote.HttpClientFactory
 import com.uerjmail.data.remote.SOGoAuthService
 import com.uerjmail.data.remote.SOGoMailService
+import com.uerjmail.data.session.InMemoryLoginSessionStore
+import com.uerjmail.data.session.LoginSessionStore
 import com.uerjmail.data.remote.SOGoComposeDraft
 import com.uerjmail.data.remote.SOGoDraftAttachment
 import com.uerjmail.data.remote.SOGoOutgoingMessage
@@ -102,14 +104,17 @@ import uerjmail.composeapp.generated.resources.Res
 import uerjmail.composeapp.generated.resources.uerj_logo
 
 @Composable
-fun App() {
+fun App(sessionStore: LoginSessionStore? = null) {
     val systemDarkTheme = isSystemInDarkTheme()
     var darkThemeOverride by remember { mutableStateOf<Boolean?>(null) }
     val darkTheme = darkThemeOverride ?: systemDarkTheme
 
     UerjMailTheme(darkTheme = darkTheme) {
-        val httpClient = remember {
-            HttpClientFactory.create()
+        val activeSessionStore = remember(sessionStore) {
+            sessionStore ?: InMemoryLoginSessionStore()
+        }
+        val httpClient = remember(activeSessionStore) {
+            HttpClientFactory.create(activeSessionStore.cookiesStorage)
         }
 
         val authService = remember {
@@ -127,6 +132,18 @@ fun App() {
         var displayName by remember {
             mutableStateOf("")
         }
+        var isRestoringSession by remember { mutableStateOf(true) }
+
+        LaunchedEffect(activeSessionStore) {
+            val savedSession = runCatching { activeSessionStore.loadSession() }.getOrNull()
+            if (savedSession != null && mailService.hasInvalidSession(savedSession.email)) {
+                activeSessionStore.clear()
+            } else {
+                authenticatedEmail = savedSession?.email
+                displayName = savedSession?.displayName.orEmpty()
+            }
+            isRestoringSession = false
+        }
 
         DisposableEffect(httpClient) {
             onDispose {
@@ -137,10 +154,16 @@ fun App() {
         Surface(
             modifier = Modifier.fillMaxSize()
         ) {
-            if (authenticatedEmail == null) {
+            if (isRestoringSession) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            } else if (authenticatedEmail == null) {
                 LoginScreen(
                     authService = authService,
+                    sessionStore = activeSessionStore,
                     onLoginSuccess = { email, name ->
+                        activeSessionStore.saveSession(email, name)
                         authenticatedEmail = email
                         displayName = name
                     }
@@ -152,7 +175,12 @@ fun App() {
                     mailService = mailService,
                     darkTheme = darkTheme,
                     themeIsSystem = darkThemeOverride == null,
-                    onSetDarkTheme = { darkThemeOverride = it }
+                    onSetDarkTheme = { darkThemeOverride = it },
+                    onSignOut = {
+                        activeSessionStore.clear()
+                        authenticatedEmail = null
+                        displayName = ""
+                    }
                 )
             }
         }
@@ -162,7 +190,8 @@ fun App() {
 @Composable
 fun LoginScreen(
     authService: SOGoAuthService,
-    onLoginSuccess: (String, String) -> Unit
+    sessionStore: LoginSessionStore,
+    onLoginSuccess: suspend (String, String) -> Unit
 ) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -307,6 +336,8 @@ fun LoginScreen(
                     isLoading = true
                     errorMessage = null
 
+                    sessionStore.prepareForLogin()
+
                     val result = authService.login(
                         email = email.trim(),
                         password = password
@@ -373,7 +404,8 @@ fun InboxScreen(
     mailService: SOGoMailService,
     darkTheme: Boolean,
     themeIsSystem: Boolean,
-    onSetDarkTheme: (Boolean?) -> Unit
+    onSetDarkTheme: (Boolean?) -> Unit,
+    onSignOut: suspend () -> Unit
 ) {
     val attachmentOpener = rememberAttachmentOpener()
     var inbox by remember {
@@ -434,6 +466,7 @@ fun InboxScreen(
     }
     var showBulkDeleteConfirmation by remember { mutableStateOf(false) }
     var showEmptyTrashConfirmation by remember { mutableStateOf(false) }
+    var showSignOutConfirmation by remember { mutableStateOf(false) }
     var isBulkActionLoading by remember { mutableStateOf(false) }
     var bulkActionError by remember { mutableStateOf<String?>(null) }
     var isMarkingOpenMessageRead by remember { mutableStateOf(false) }
@@ -1437,6 +1470,14 @@ fun InboxScreen(
                             }
                         }
                     }
+                    TextButton(
+                        onClick = { showSignOutConfirmation = true },
+                        modifier = Modifier
+                            .align(Alignment.Start)
+                            .padding(horizontal = 12.dp)
+                    ) {
+                        Text("Sair da conta")
+                    }
                     DeveloperSignature(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1983,6 +2024,26 @@ fun InboxScreen(
                 },
                 dismissButton = {
                     TextButton(onClick = { showEmptyTrashConfirmation = false }) {
+                        Text("Cancelar")
+                    }
+                }
+            )
+        }
+
+        if (showSignOutConfirmation) {
+            AlertDialog(
+                onDismissRequest = { showSignOutConfirmation = false },
+                title = { Text("Sair da conta?") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showSignOutConfirmation = false
+                            coroutineScope.launch { onSignOut() }
+                        }
+                    ) { Text("Sair") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showSignOutConfirmation = false }) {
                         Text("Cancelar")
                     }
                 }

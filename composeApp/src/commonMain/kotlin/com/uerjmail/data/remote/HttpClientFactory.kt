@@ -5,17 +5,21 @@ import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.plugins.cookies.HttpCookies
+import io.ktor.client.plugins.cookies.CookiesStorage
+import io.ktor.client.plugins.cookies.AcceptAllCookiesStorage
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
 
 object HttpClientFactory {
 
-    fun create(): HttpClient {
+    fun create(cookiesStorage: CookiesStorage? = null): HttpClient {
         return HttpClient {
             expectSuccess = false
 
             // Gerenciamento automático de cookies da sessão
-            install(HttpCookies)
+            install(HttpCookies) {
+                storage = cookiesStorage ?: AcceptAllCookiesStorage()
+            }
 
             // Conversão de JSON
             install(ContentNegotiation) {

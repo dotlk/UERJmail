@@ -68,9 +68,17 @@ data class SOGoOutgoingMessage(
     val isHtml: Boolean = false
 )
 
+class SOGoSessionInvalidException(message: String) : Exception(message)
+
 class SOGoMailService(
     private val client: HttpClient
 ) {
+
+    /** Returns true only when SOGo clearly rejects the restored session. */
+    suspend fun hasInvalidSession(email: String): Boolean {
+        val failure = getFolder(email, MailFolder.Inbox).exceptionOrNull() ?: return false
+        return failure is SOGoSessionInvalidException
+    }
     suspend fun createComposeDraft(email: String): Result<SOGoComposeDraft> {
         return try {
             val username = email.trim()
@@ -568,7 +576,7 @@ class SOGoMailService(
                 val cookieNames = sessionCookies.joinToString { it.name }
 
                 return Result.failure(
-                    Exception(
+                    SOGoSessionInvalidException(
                         "Cookie CSRF não encontrado. Cookies disponíveis: " +
                             if (cookieNames.isBlank()) "nenhum" else cookieNames
                     )
@@ -598,10 +606,14 @@ class SOGoMailService(
             val responseBody = response.bodyAsText()
 
             if (response.status.value !in 200..299) {
+                val message =
+                    "Falha ao carregar ${folder.title.lowercase()}: HTTP ${response.status.value}"
                 return Result.failure(
-                    Exception(
-                        "Falha ao carregar ${folder.title.lowercase()}: HTTP ${response.status.value}"
-                    )
+                    if (response.status.value == 401 || response.status.value == 403) {
+                        SOGoSessionInvalidException(message)
+                    } else {
+                        Exception(message)
+                    }
                 )
             }
 
@@ -611,6 +623,17 @@ class SOGoMailService(
                         "Resposta vazia ao carregar ${folder.title.lowercase()}: " +
                             "HTTP ${response.status.value}."
                     )
+                )
+            }
+
+            val contentType = response.headers[HttpHeaders.ContentType].orEmpty()
+            val trimmedBody = responseBody.trimStart()
+            if (contentType.contains("text/html", ignoreCase = true) ||
+                trimmedBody.startsWith("<!doctype html", ignoreCase = true) ||
+                trimmedBody.startsWith("<html", ignoreCase = true)
+            ) {
+                return Result.failure(
+                    SOGoSessionInvalidException("O SOGo redirecionou para a página de login.")
                 )
             }
 
