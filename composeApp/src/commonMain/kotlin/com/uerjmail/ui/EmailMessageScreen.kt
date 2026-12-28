@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -61,18 +62,21 @@ fun EmailMessageScreen(
     isDraft: Boolean,
     draftEditErrorMessage: String?,
     onEditDraft: () -> Unit,
+    onReply: () -> Unit,
     attachments: List<EmailPart>,
     email: String,
     mailService: SOGoMailService,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(bottom = 28.dp)
-    ) {
+    val showReplyFab = !isDraft && !isLoading && errorMessage == null
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = if (showReplyFab) 104.dp else 28.dp)
+        ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -318,6 +322,23 @@ fun EmailMessageScreen(
                 )
             }
         }
+        }
+
+        if (showReplyFab) {
+            FloatingActionButton(
+                onClick = onReply,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(20.dp),
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+            ) {
+                Icon(
+                    imageVector = emailReplyIcon(),
+                    contentDescription = "Responder"
+                )
+            }
+        }
     }
 }
 
@@ -377,5 +398,24 @@ private fun emailEditIcon(): androidx.compose.ui.graphics.vector.ImageVector =
             close()
             moveTo(14.6f, 5.4f)
             lineTo(18.6f, 9.4f)
+        }
+    }.build()
+
+private fun emailReplyIcon(): androidx.compose.ui.graphics.vector.ImageVector =
+    androidx.compose.ui.graphics.vector.ImageVector.Builder(
+        name = "EmailReply",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(fill = androidx.compose.ui.graphics.SolidColor(Color.Black)) {
+            moveTo(10f, 9f)
+            lineTo(5f, 13f)
+            lineTo(10f, 17f)
+            lineTo(10f, 14f)
+            curveTo(14.2f, 14f, 17.1f, 15.6f, 19f, 19f)
+            curveTo(18.4f, 12.8f, 15.4f, 9f, 10f, 9f)
+            close()
         }
     }.build()

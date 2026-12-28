@@ -67,6 +67,8 @@ fun ComposeEmailScreen(
     onBodyChange: (String) -> Unit,
     onBack: () -> Unit,
     onSend: () -> Unit,
+    quotedHtml: String? = null,
+    darkTheme: Boolean = false,
     attachments: List<ComposeAttachmentItem> = emptyList(),
     onAddAttachment: () -> Unit = {},
     onRemoveAttachment: (String) -> Unit = {},
@@ -246,6 +248,29 @@ fun ComposeEmailScreen(
                     imeAction = ImeAction.Default
                 )
             )
+
+            quotedHtml?.takeIf(String::isNotBlank)?.let { quotedMessage ->
+                Text(
+                    text = "Mensagem anterior",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = MaterialTheme.shapes.medium
+                ) {
+                    HtmlEmailViewer(
+                        html = quotedMessage,
+                        darkTheme = darkTheme,
+                        relativeResourceBaseUrl = null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 120.dp, max = 480.dp)
+                            .padding(12.dp)
+                    )
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

@@ -219,6 +219,91 @@ class SOGoMailService(
         }
     }
 
+    suspend fun createReplyDraft(
+        email: String,
+        folder: MailFolder,
+        uid: Long,
+        replyAll: Boolean = false
+    ): Result<SOGoComposeDraft> {
+        return try {
+            val username = email.trim()
+            val action = if (replyAll) "replyall" else "reply"
+            val originalMessagePath = "0/${folder.routeName}/$uid"
+            val replyUrl = "$BASE_URL/SOGo/so/$username/Mail/$originalMessagePath/$action"
+            val replyToken = csrfTokenFor(replyUrl)
+                ?: return Result.failure(Exception("Cookie CSRF nÃ£o encontrado."))
+            val replyResponse = client.get(replyUrl) {
+                header("X-XSRF-TOKEN", replyToken)
+            }
+            val replyBody = replyResponse.bodyAsText()
+            if (replyResponse.status.value !in 200..299) {
+                return Result.failure(
+                    sogoActionException(
+                        if (replyAll) "NÃ£o foi possÃ­vel responder a todos" else "NÃ£o foi possÃ­vel responder",
+                        replyResponse.status.value,
+                        replyBody,
+                        username
+                    )
+                )
+            }
+
+            val replyData = parseSogoJson(replyBody)
+                ?: return Result.failure(Exception("Resposta invÃ¡lida ao criar a resposta."))
+            val accountId = replyData.stringValue("accountId").ifBlank { "0" }
+            val mailboxPath = replyData.stringValue("mailboxPath")
+                .toSogoMailboxRoutePath()
+                .takeIf(String::isNotBlank)
+                ?: return Result.failure(Exception("O servidor nÃ£o informou a pasta do rascunho."))
+            val draftId = replyData.stringValue("draftId")
+                .ifBlank { replyData.stringValue("uid") }
+                .ifBlank { replyData.stringValue("id") }
+                .takeIf(String::isNotBlank)
+                ?: return Result.failure(Exception("O servidor nÃ£o informou o identificador do rascunho."))
+            val draftPath = "$accountId/$mailboxPath/$draftId"
+            val editUrl = "$BASE_URL/SOGo/so/$username/Mail/$draftPath/edit"
+            val editToken = csrfTokenFor(editUrl)
+                ?: return Result.failure(Exception("Cookie CSRF nÃ£o encontrado."))
+            val editResponse = client.get(editUrl) {
+                header("X-XSRF-TOKEN", editToken)
+            }
+            val editBody = editResponse.bodyAsText()
+            if (editResponse.status.value !in 200..299) {
+                return Result.failure(
+                    sogoActionException(
+                        "NÃ£o foi possÃ­vel carregar o rascunho de resposta",
+                        editResponse.status.value,
+                        editBody,
+                        username
+                    )
+                )
+            }
+
+            val editData = parseSogoJson(editBody)
+                ?: return Result.failure(Exception("Resposta invÃ¡lida ao carregar o rascunho de resposta."))
+            Result.success(
+                SOGoComposeDraft(
+                    email = username,
+                    id = draftId,
+                    path = draftPath,
+                    from = editData.stringValue("from").ifBlank {
+                        replyData.stringValue("from")
+                    },
+                    to = editData.stringList("to"),
+                    cc = editData.stringList("cc"),
+                    bcc = editData.stringList("bcc"),
+                    subject = editData.stringValue("subject"),
+                    text = editData.stringValue("text"),
+                    isHtml = editData["isHTML"]?.jsonPrimitive?.let {
+                        it.booleanOrNull ?: (it.intOrNull == 1)
+                    } ?: false,
+                    attachments = editData.attachmentList("attachmentAttrs")
+                )
+            )
+        } catch (exception: Exception) {
+            Result.failure(exception)
+        }
+    }
+
     suspend fun saveComposeDraft(
         draft: SOGoComposeDraft,
         message: SOGoOutgoingMessage
@@ -325,6 +410,44 @@ class SOGoMailService(
                         draft.email
                     )
                     Result.failure(Exception(serverMessage.ifBlank { "Não foi possível remover o anexo." }))
+                } else {
+                    Result.success(Unit)
+                }
+            }
+        } catch (exception: Exception) {
+            Result.failure(exception)
+        }
+    }
+
+    suspend fun discardComposeDraft(draft: SOGoComposeDraft): Result<Unit> {
+        return try {
+            if (draft.path.isBlank()) {
+                return Result.failure(Exception("O caminho do rascunho não permite removê-lo."))
+            }
+            val deleteUrl = "$BASE_URL/SOGo/so/${draft.email}/Mail/${draft.path}/delete"
+            val csrfToken = csrfTokenFor(deleteUrl)
+                ?: return Result.failure(Exception("Cookie CSRF não encontrado."))
+            val response = client.get(deleteUrl) {
+                header("X-XSRF-TOKEN", csrfToken)
+            }
+            val responseBody = response.bodyAsText()
+            if (response.status.value !in 200..299) {
+                Result.failure(
+                    sogoActionException(
+                        "Não foi possível descartar o rascunho",
+                        response.status.value,
+                        responseBody,
+                        draft.email
+                    )
+                )
+            } else {
+                val responseData = parseSogoJson(responseBody)
+                if (responseData?.stringValue("status").equals("failure", ignoreCase = true)) {
+                    val serverMessage = sanitizeMoveErrorDetails(
+                        responseData?.stringValue("message").orEmpty(),
+                        draft.email
+                    )
+                    Result.failure(Exception(serverMessage.ifBlank { "Não foi possível descartar o rascunho." }))
                 } else {
                     Result.success(Unit)
                 }

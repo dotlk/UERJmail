@@ -402,6 +402,10 @@ fun InboxScreen(
     var composeBcc by remember { mutableStateOf("") }
     var composeSubject by remember { mutableStateOf("") }
     var composeBody by remember { mutableStateOf("") }
+    var composeInitialBody by remember { mutableStateOf("") }
+    var composeQuotedHtml by remember { mutableStateOf<String?>(null) }
+    var composeInitialQuotedHtml by remember { mutableStateOf<String?>(null) }
+    var composeIsReplyDraft by remember { mutableStateOf(false) }
     var composeAttachments by remember { mutableStateOf<List<SOGoDraftAttachment>>(emptyList()) }
     var composeServerAttachments by remember { mutableStateOf<List<SOGoDraftAttachment>>(emptyList()) }
     var composeLocalAttachmentUris by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
@@ -461,25 +465,47 @@ fun InboxScreen(
                 else "<$recipient>"
             }
 
+        val quotedHtml = composeQuotedHtml.orEmpty()
+        val outgoingText = if (quotedHtml.isBlank()) {
+            composeBody
+        } else {
+            buildString {
+                if (composeBody.isNotBlank()) {
+                    append(plainTextAsHtml(composeBody))
+                    append("<br><br>")
+                }
+                append(quotedHtml)
+            }
+        }
+
         return SOGoOutgoingMessage(
             from = composeDraft?.from?.ifBlank { email } ?: email,
             to = recipients(composeTo),
             cc = recipients(composeCc),
             bcc = recipients(composeBcc),
             subject = composeSubject,
-            text = composeBody,
-            isHtml = false
+            text = outgoingText,
+            isHtml = quotedHtml.isNotBlank()
         )
     }
 
-    fun loadDraftIntoComposer(draft: SOGoComposeDraft, isExisting: Boolean) {
+    fun loadDraftIntoComposer(
+        draft: SOGoComposeDraft,
+        isExisting: Boolean,
+        isReply: Boolean = false
+    ) {
+        val replyContent = splitReplyContent(draft.text, draft.isHtml)
         composeDraft = draft
         isEditingExistingDraft = isExisting
+        composeIsReplyDraft = isReply && !isExisting
         composeTo = draft.to.joinToString(", ")
         composeCc = draft.cc.joinToString(", ")
         composeBcc = draft.bcc.joinToString(", ")
         composeSubject = draft.subject
-        composeBody = composerBodyAsPlainText(draft.text, draft.isHtml)
+        composeBody = replyContent.editableText
+        composeInitialBody = replyContent.editableText
+        composeQuotedHtml = replyContent.quotedHtml
+        composeInitialQuotedHtml = replyContent.quotedHtml
         composeAttachments = draft.attachments
         composeServerAttachments = draft.attachments
         composeLocalAttachmentUris = emptyMap()
@@ -490,7 +516,8 @@ fun InboxScreen(
             composeCc != draft.cc.joinToString(", ") ||
             composeBcc != draft.bcc.joinToString(", ") ||
             composeSubject != draft.subject ||
-            composeBody != composerBodyAsPlainText(draft.text, draft.isHtml) ||
+            composeBody != composeInitialBody ||
+            composeQuotedHtml != composeInitialQuotedHtml ||
             composeAttachments != draft.attachments ||
             composeServerAttachments != composeAttachments
 
@@ -498,6 +525,24 @@ fun InboxScreen(
         composeTo.isNotBlank() || composeCc.isNotBlank() || composeBcc.isNotBlank() ||
             composeSubject.isNotBlank() || composeBody.isNotBlank() ||
             composeAttachments.isNotEmpty() || composeServerAttachments.isNotEmpty()
+
+    fun resetComposerState() {
+        composeDraft = null
+        isEditingExistingDraft = false
+        composeIsReplyDraft = false
+        composeTo = ""
+        composeCc = ""
+        composeBcc = ""
+        composeSubject = ""
+        composeBody = ""
+        composeInitialBody = ""
+        composeQuotedHtml = null
+        composeInitialQuotedHtml = null
+        composeAttachments = emptyList()
+        composeServerAttachments = emptyList()
+        composeLocalAttachmentUris = emptyMap()
+        composeErrorMessage = null
+    }
 
     suspend fun reconcileComposeAttachments(
         draft: SOGoComposeDraft,
@@ -554,6 +599,25 @@ fun InboxScreen(
         }
     }
 
+    fun startReplying(folder: MailFolder, uid: Long) {
+        if (isCreatingComposeDraft || composeDraft != null) return
+        isCreatingComposeDraft = true
+        composeErrorMessage = null
+        coroutineScope.launch {
+            mailService.createReplyDraft(
+                email = email,
+                folder = folder,
+                uid = uid
+            ).onSuccess { draft ->
+                loadDraftIntoComposer(draft, isExisting = false, isReply = true)
+            }.onFailure { exception ->
+                composeErrorMessage = exception.message
+                    ?: "Não foi possível preparar a resposta."
+            }
+            isCreatingComposeDraft = false
+        }
+    }
+
     fun closeComposer(saveDraft: Boolean) {
         val draft = composeDraft ?: return
         val hasContent = hasNewComposeContent()
@@ -561,39 +625,46 @@ fun InboxScreen(
             isComposeActionLoading = true
             composeErrorMessage = null
             coroutineScope.launch {
+                val isTemporaryReply = composeIsReplyDraft && !isEditingExistingDraft
                 val keepFilenames = if (isEditingExistingDraft) {
                     draft.attachments.mapTo(mutableSetOf()) { it.filename }
                 } else {
                     emptySet()
                 }
-                if (reconcileComposeAttachments(draft, keepFilenames)) {
-                    composeDraft = null
-                    isEditingExistingDraft = false
-                    composeAttachments = emptyList()
-                    composeServerAttachments = emptyList()
-                    composeLocalAttachmentUris = emptyMap()
-                    composeErrorMessage = null
+                if (isTemporaryReply) {
+                    mailService.discardComposeDraft(draft)
+                        .onSuccess { resetComposerState() }
+                        .onFailure { exception ->
+                            composeErrorMessage = exception.message
+                                ?: "Não foi possível descartar o rascunho de resposta."
+                        }
+                } else if (reconcileComposeAttachments(draft, keepFilenames)) {
+                        resetComposerState()
                 }
                 isComposeActionLoading = false
             }
             return
         }
-        if (!isEditingExistingDraft && !hasContent) {
-            composeDraft = null
-            isEditingExistingDraft = false
-            composeAttachments = emptyList()
-            composeServerAttachments = emptyList()
-            composeLocalAttachmentUris = emptyMap()
+        if (composeIsReplyDraft && !isEditingExistingDraft && !hasUnsavedComposeChanges(draft)) {
+            isComposeActionLoading = true
             composeErrorMessage = null
+            coroutineScope.launch {
+                mailService.discardComposeDraft(draft)
+                    .onSuccess { resetComposerState() }
+                    .onFailure { exception ->
+                        composeErrorMessage = exception.message
+                            ?: "Não foi possível descartar o rascunho de resposta."
+                    }
+                isComposeActionLoading = false
+            }
+            return
+        }
+        if (!isEditingExistingDraft && !hasContent) {
+            resetComposerState()
             return
         }
         if (isEditingExistingDraft && !hasUnsavedComposeChanges(draft)) {
-            composeDraft = null
-            isEditingExistingDraft = false
-            composeAttachments = emptyList()
-            composeServerAttachments = emptyList()
-            composeLocalAttachmentUris = emptyMap()
-            composeErrorMessage = null
+            resetComposerState()
             return
         }
         isComposeActionLoading = true
@@ -603,19 +674,11 @@ fun InboxScreen(
             val attachmentsReconciled = reconcileComposeAttachments(draft, keeps)
             if (attachmentsReconciled) {
                 if (!isEditingExistingDraft && !hasNewComposeContent()) {
-                    composeDraft = null
-                    isEditingExistingDraft = false
-                    composeAttachments = emptyList()
-                    composeServerAttachments = emptyList()
-                    composeLocalAttachmentUris = emptyMap()
+                    resetComposerState()
                 } else {
                     mailService.saveComposeDraft(draft, composeMessageValue())
                         .onSuccess {
-                            composeDraft = null
-                            isEditingExistingDraft = false
-                            composeAttachments = emptyList()
-                            composeServerAttachments = emptyList()
-                            composeLocalAttachmentUris = emptyMap()
+                            resetComposerState()
                             selectedMessage = null
                             if (selectedFolder == MailFolder.Drafts || showSaved) reloadKey++
                         }
@@ -656,11 +719,7 @@ fun InboxScreen(
             val attachmentsReconciled = reconcileComposeAttachments(draft, keeps)
             if (attachmentsReconciled) mailService.sendComposeDraft(draft, message)
                 .onSuccess {
-                    composeDraft = null
-                    isEditingExistingDraft = false
-                    composeAttachments = emptyList()
-                    composeServerAttachments = emptyList()
-                    composeLocalAttachmentUris = emptyMap()
+                    resetComposerState()
                     selectedMessage = null
                     if (selectedFolder == MailFolder.Drafts || showSaved) reloadKey++
                 }
@@ -1102,7 +1161,7 @@ fun InboxScreen(
             isSending = isComposeActionLoading || isUploadingComposeAttachments,
             errorMessage = composeErrorMessage,
             isEditingDraft = isEditingExistingDraft,
-            hasUnsavedChanges = if (isEditingExistingDraft) {
+            hasUnsavedChanges = if (isEditingExistingDraft || composeIsReplyDraft) {
                 hasUnsavedComposeChanges(draft)
             } else hasNewComposeContent(),
             attachments = composeAttachments.map { attachment ->
@@ -1126,7 +1185,9 @@ fun InboxScreen(
             onBodyChange = { composeBody = it },
             onBack = { closeComposer(saveDraft = true) },
             onCancel = { closeComposer(saveDraft = false) },
-            onSend = { sendComposedMessage() }
+            onSend = { sendComposedMessage() },
+            quotedHtml = composeQuotedHtml,
+            darkTheme = darkTheme
         )
         return
     }
@@ -1159,6 +1220,9 @@ fun InboxScreen(
             draftEditErrorMessage = composeErrorMessage,
             onEditDraft = {
                 editExistingDraft(selectedFolder, openMessage.uid)
+            },
+            onReply = {
+                startReplying(selectedFolder, openMessage.uid)
             },
             onBack = {
                 selectedMessage = null
@@ -1825,7 +1889,12 @@ fun InboxScreen(
 
         }
 
-        if (composeErrorMessage != null && composeDraft == null && !isCreatingComposeDraft) {
+        if (
+            composeErrorMessage != null &&
+            composeDraft == null &&
+            selectedMessage == null &&
+            !isCreatingComposeDraft
+        ) {
             AlertDialog(
                 onDismissRequest = { composeErrorMessage = null },
                 title = { Text("Nova mensagem") },
@@ -2032,6 +2101,128 @@ private fun composerBodyAsPlainText(body: String, isHtml: Boolean = false): Stri
         .trim()
 }
 
+private data class ComposerReplyContent(
+    val editableText: String,
+    val quotedHtml: String?
+)
+
+private fun splitReplyContent(body: String, isHtml: Boolean): ComposerReplyContent {
+    if (body.isBlank()) return ComposerReplyContent("", null)
+
+    if (isHtml) {
+        findQuotedHtmlElement(body)?.let { range ->
+            val quoteStart = includeReplyHeaderBefore(body, range)
+            val quote = body.substring(quoteStart, range.last + 1)
+            val editable = composerBodyAsPlainText(
+                body.removeRange(quoteStart, range.last + 1),
+                isHtml = true
+            )
+            return ComposerReplyContent(editable, quote)
+        }
+    }
+
+    val plainBody = composerBodyAsPlainText(body, isHtml)
+    val headerStart = replyHeaderLineRegex.find(plainBody)?.range?.first
+    val quoteStart = headerStart
+        ?: Regex("(?m)^>[ \\t]?.*$").find(plainBody)?.range?.first
+        ?: return ComposerReplyContent(plainBody, null)
+
+    val editable = plainBody.substring(0, quoteStart).trimEnd()
+    val quotedText = plainBody.substring(quoteStart).trim()
+    if (quotedText.isBlank()) return ComposerReplyContent(plainBody, null)
+    val quotedHtml = "<blockquote type=\"cite\">${plainTextAsHtml(quotedText)}</blockquote>"
+    return ComposerReplyContent(editable, quotedHtml)
+}
+
+private fun includeReplyHeaderBefore(html: String, quoteRange: IntRange): Int {
+    if (quoteRange.first <= 0) return quoteRange.first
+    val prefix = html.substring(0, quoteRange.first)
+    val prefixWithoutTrailingBreaks = prefix.replace(
+        Regex("(?is)(?:\\s*<br\\b[^>]*>\\s*)+$"),
+        ""
+    )
+    val trailingBlock = Regex("(?is)<(div|p|span)\\b[^>]*>.*?</\\1\\s*>\\s*$")
+        .find(prefixWithoutTrailingBreaks)
+    if (trailingBlock != null) {
+        val headerText = composerBodyAsPlainText(trailingBlock.value, isHtml = true).trim()
+        if (isReplyHeaderLine(headerText)) return trailingBlock.range.first
+    }
+
+    val plainPrefix = composerBodyAsPlainText(prefixWithoutTrailingBreaks, isHtml = true)
+    val headerMatch = replyHeaderLineRegex.findAll(plainPrefix).lastOrNull()
+        ?: return quoteRange.first
+    if (plainPrefix.substring(headerMatch.range.last + 1).isNotBlank()) return quoteRange.first
+
+    val lastBreak = Regex("(?is)<br\\b[^>]*>").findAll(prefixWithoutTrailingBreaks).lastOrNull()
+    val rawStartAfterBreak = lastBreak?.range?.last?.plus(1) ?: 0
+    val rawLineStart = maxOf(rawStartAfterBreak, prefixWithoutTrailingBreaks.lastIndexOf('\n') + 1)
+    val rawHeaderCandidate = prefixWithoutTrailingBreaks.substring(rawLineStart)
+    val rawHeaderText = composerBodyAsPlainText(rawHeaderCandidate, isHtml = true).trim()
+    return if (isReplyHeaderLine(rawHeaderText)) rawLineStart else quoteRange.first
+}
+
+private val replyHeaderLineRegex = Regex(
+    "(?im)^(?:.{1,400}\\b(?:wrote|escreveu):|[- ]{5,}Mensagem original[- ]{5,})[ \\t]*$"
+)
+
+private fun isReplyHeaderLine(text: String): Boolean =
+    replyHeaderLineRegex.matches(text.trim())
+
+private fun findQuotedHtmlElement(html: String): IntRange? {
+    val openingTag = Regex("(?is)<(blockquote|div)\\b([^>]*)>")
+    val quoteCandidates = mutableListOf<Pair<Int, IntRange>>()
+    for (opening in openingTag.findAll(html)) {
+        val tagName = opening.groupValues[1].lowercase()
+        val attributes = opening.groupValues[2]
+        val wrapperClass = htmlClassTokens(attributes).any { token ->
+            token in setOf("gmail_quote", "yahoo_quoted", "protonmail_quote")
+        }
+        val citeBlockquote = tagName == "blockquote" && Regex(
+            "(?i)\\btype\\s*=\\s*(?:\"cite\"|'cite'|cite(?:\\s|$))"
+        ).containsMatchIn(attributes)
+        val priority = when {
+            wrapperClass -> 0
+            citeBlockquote -> 1
+            else -> continue
+        }
+
+        val tagPattern = Regex("(?is)</?$tagName\\b[^>]*>")
+        var depth = 0
+        for (tag in tagPattern.findAll(html, opening.range.first)) {
+            val closing = tag.value.startsWith("</")
+            val selfClosing = tag.value.endsWith("/>")
+            if (closing) depth-- else if (!selfClosing) depth++
+            if (depth == 0) {
+                quoteCandidates += priority to (opening.range.first..tag.range.last)
+                break
+            }
+        }
+    }
+    return quoteCandidates.minWithOrNull(
+        compareBy<Pair<Int, IntRange>> { it.first }.thenBy { it.second.first }
+    )?.second
+}
+
+private fun htmlClassTokens(attributes: String): List<String> {
+    val classValue = Regex("(?is)\\bclass\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))")
+        .find(attributes)
+        ?.groupValues
+        ?.drop(1)
+        ?.firstOrNull(String::isNotBlank)
+        .orEmpty()
+    return classValue.split(Regex("\\s+")).filter(String::isNotBlank)
+}
+
+private fun plainTextAsHtml(text: String): String = text
+    .replace("&", "&amp;")
+    .replace("<", "&lt;")
+    .replace(">", "&gt;")
+    .replace("\"", "&quot;")
+    .replace("'", "&#39;")
+    .replace("\r\n", "\n")
+    .replace("\r", "\n")
+    .replace("\n", "<br>")
+
 private fun decodeNumericHtmlEntity(entity: String): String? {
     val codePoint = (if (entity.startsWith("#x", ignoreCase = true)) {
         entity.drop(2).toIntOrNull(16)
@@ -2070,6 +2261,7 @@ fun EmailDetailsScreen(
     isDraft: Boolean,
     draftEditErrorMessage: String?,
     onEditDraft: () -> Unit,
+    onReply: () -> Unit,
     onBack: () -> Unit
 ) {
     var isLoading by remember {
@@ -2113,6 +2305,7 @@ fun EmailDetailsScreen(
     }
 
     val details = emailDetails
+    val effectiveIsDraft = isDraft || details?.isDraft == true
 
     val body = remember(details?.parts) {
         EmailBodySelector.select(details?.parts)
@@ -2203,9 +2396,10 @@ fun EmailDetailsScreen(
         isDeleteLoading = isDeleteLoading,
         deleteErrorMessage = deleteErrorMessage,
         onDeleteMessage = onDeleteMessage,
-        isDraft = isDraft,
+        isDraft = effectiveIsDraft,
         draftEditErrorMessage = draftEditErrorMessage,
         onEditDraft = onEditDraft,
+        onReply = onReply,
         attachments = attachments,
         email = email,
         mailService = mailService,
