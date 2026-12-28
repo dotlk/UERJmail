@@ -33,6 +33,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.AlertDialog
@@ -389,6 +391,14 @@ fun InboxScreen(
     var reloadKey by remember {
         mutableIntStateOf(0)
     }
+
+    var unreadCounts by remember(email) {
+        mutableStateOf<Map<MailFolder, Int>?>(null)
+    }
+    var unreadCountsRefreshKey by remember {
+        mutableIntStateOf(0)
+    }
+    val totalUnreadCount = unreadCounts?.values?.sumOf { it } ?: 0
 
     var selectedMessage by remember {
         mutableStateOf<EmailMessage?>(null)
@@ -940,6 +950,7 @@ fun InboxScreen(
                 val result = mailService.markMessageRead(email, message.uid, folder)
                 result.onSuccess {
                     updateReadStates(setOf(folder to message.uid))
+                    unreadCountsRefreshKey++
                 }
                 result.onFailure { exception ->
                     markReadErrorMessage = exception.message
@@ -982,6 +993,7 @@ fun InboxScreen(
                 }
 
                 updateReadStates(successfulKeys)
+                if (successfulKeys.isNotEmpty()) unreadCountsRefreshKey++
                 selectedMessageKeys = failedKeys
                 bulkActionError = firstFailure
             } catch (exception: Exception) {
@@ -1142,6 +1154,12 @@ fun InboxScreen(
         }
 
         isLoading = false
+    }
+
+    LaunchedEffect(email, reloadKey, unreadCountsRefreshKey) {
+        mailService.getUnreadCounts(email).onSuccess { freshCounts ->
+            unreadCounts = unreadCounts.orEmpty() + freshCounts
+        }
     }
 
     if (isCreatingComposeDraft) {
@@ -1370,7 +1388,24 @@ fun InboxScreen(
                                         contentDescription = null
                                     )
                                 },
-                                label = { Text(folder.title) },
+                                label = {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = folder.title,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        unreadCounts?.get(folder)
+                                            ?.takeIf { it > 0 }
+                                            ?.let { count ->
+                                                Badge {
+                                                    Text(if (count > 99) "99+" else count.toString())
+                                                }
+                                            }
+                                    }
+                                },
                                 selected = !showSaved && selectedFolder == folder,
                                 onClick = {
                                     showSaved = false
@@ -1422,10 +1457,17 @@ fun InboxScreen(
                 androidx.compose.material3.IconButton(
                     onClick = { coroutineScope.launch { drawerState.open() } }
                 ) {
-                    androidx.compose.material3.Icon(
-                        imageVector = menuIcon,
-                        contentDescription = "Abrir menu de pastas"
-                    )
+                    BadgedBox(
+                        badge = { if (totalUnreadCount > 0) Badge() }
+                    ) {
+                        androidx.compose.material3.Icon(
+                            imageVector = menuIcon,
+                            modifier = Modifier.size(24.dp),
+                            contentDescription = if (totalUnreadCount > 0) {
+                                "Abrir menu de pastas, $totalUnreadCount mensagens não lidas"
+                            } else "Abrir menu de pastas"
+                        )
+                    }
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(

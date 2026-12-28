@@ -514,6 +514,40 @@ class SOGoMailService(
             it.name.equals("XSRF-TOKEN", ignoreCase = true)
         }?.value
 
+    suspend fun getUnreadCounts(email: String): Result<Map<MailFolder, Int>> {
+        return try {
+            val username = email.trim()
+            val unseenCountUrl = "$BASE_URL/SOGo/so/$username/Mail/unseenCount"
+            val csrfToken = csrfTokenFor(unseenCountUrl)
+                ?: return Result.failure(Exception("Cookie CSRF não encontrado."))
+
+            val response = client.post(unseenCountUrl) {
+                contentType(ContentType.Application.Json)
+                header("X-XSRF-TOKEN", csrfToken)
+                setBody(UnreadCountsRequest(MailFolder.entries.map { "0/${it.routeName}" }))
+            }
+            val responseBody = response.bodyAsText()
+            if (response.status.value !in 200..299) {
+                return Result.failure(
+                    Exception("Falha ao carregar contagens de mensagens não lidas: HTTP ${response.status.value}")
+                )
+            }
+
+            val counts = parseSogoJson(responseBody)
+                ?: return Result.failure(Exception("Resposta inválida ao carregar contagens de mensagens não lidas."))
+
+            Result.success(
+                MailFolder.entries.mapNotNull { folder ->
+                    counts["0/${folder.routeName}"]?.jsonPrimitive?.intOrNull
+                        ?.coerceAtLeast(0)
+                        ?.let { folder to it }
+                }.toMap()
+            )
+        } catch (exception: Exception) {
+            Result.failure(exception)
+        }
+    }
+
     suspend fun getFolder(
         email: String,
         folder: MailFolder,
@@ -993,6 +1027,11 @@ class SOGoMailService(
     private data class InboxRequest(
         val sortingAttributes: SortingAttributes,
         val flaggedOnly: Int? = null
+    )
+
+    @Serializable
+    private data class UnreadCountsRequest(
+        val mailboxes: List<String>
     )
 
     @Serializable
