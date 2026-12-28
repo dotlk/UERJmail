@@ -10,6 +10,11 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 class SOGoAuthService(
     private val client: HttpClient
@@ -32,8 +37,9 @@ class SOGoAuthService(
             }
 
             if (response.status.value !in 200..299) {
+                val responseBody = response.bodyAsText()
                 return Result.failure(
-                    Exception("Falha na autenticação: HTTP ${response.status.value}")
+                    Exception(loginFailureMessage(response.status.value, responseBody))
                 )
             }
 
@@ -60,7 +66,34 @@ class SOGoAuthService(
         val rememberLogin: Int = 0
     )
 
-    companion object {
-        private const val BASE_URL = "https://webmail.uerj.br"
+    private fun loginFailureMessage(status: Int, responseBody: String): String {
+        if (status == 403) {
+            val errorData = runCatching {
+                Json.parseToJsonElement(responseBody).jsonObject
+            }.getOrNull()
+            val totpInvalid = errorData?.get("totpInvalidKey")?.let { value ->
+                runCatching {
+                    value.jsonPrimitive.booleanOrNull == true ||
+                        value.jsonPrimitive.intOrNull?.let { it != 0 } == true
+                }.getOrDefault(false)
+            } == true
+            if (totpInvalid) {
+                return "O código de autenticação de dois fatores está incorreto."
+            }
+
+            val policyError = errorData?.get("LDAPPasswordPolicyError")?.let { value ->
+                runCatching { value.jsonPrimitive.intOrNull }.getOrNull()
+            }
+            if (policyError != null && (policyError in 0..10 || policyError == SOGO_POLICY_NO_ERROR)) {
+                return "Usuário ou senha incorretos."
+            }
+        }
+
+        return "Falha na autenticação: HTTP $status"
+    }
+
+    private companion object {
+        const val BASE_URL = "https://webmail.uerj.br"
+        const val SOGO_POLICY_NO_ERROR = 65_535
     }
 }
