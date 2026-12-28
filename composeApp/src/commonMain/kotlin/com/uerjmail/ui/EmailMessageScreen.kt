@@ -58,6 +58,9 @@ fun EmailMessageScreen(
     isDeleteLoading: Boolean,
     deleteErrorMessage: String?,
     onDeleteMessage: () -> Unit,
+    isDraft: Boolean,
+    draftEditErrorMessage: String?,
+    onEditDraft: () -> Unit,
     attachments: List<EmailPart>,
     email: String,
     mailService: SOGoMailService,
@@ -142,6 +145,18 @@ fun EmailMessageScreen(
                         isLoading = isFavoriteLoading,
                         onClick = onToggleFavorite
                     )
+                    if (isDraft) {
+                        IconButton(
+                            onClick = onEditDraft,
+                            enabled = !isLoading
+                        ) {
+                            Icon(
+                                imageVector = emailEditIcon(),
+                                contentDescription = "Editar rascunho",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
                     DeleteMessageButton(
                         isInTrash = isInTrash,
                         isLoading = isDeleteLoading,
@@ -158,6 +173,14 @@ fun EmailMessageScreen(
                     )
                 }
                 deleteErrorMessage?.let { error ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                draftEditErrorMessage?.let { error ->
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = error,
@@ -327,5 +350,32 @@ private fun emailBackIcon(): androidx.compose.ui.graphics.vector.ImageVector =
             moveTo(15f, 18f)
             lineTo(9f, 12f)
             lineTo(15f, 6f)
+        }
+    }.build()
+
+private fun emailEditIcon(): androidx.compose.ui.graphics.vector.ImageVector =
+    androidx.compose.ui.graphics.vector.ImageVector.Builder(
+        name = "EmailEditDraft",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = androidx.compose.ui.graphics.SolidColor(Color.Black),
+            strokeLineWidth = 1.8f,
+            strokeLineCap = androidx.compose.ui.graphics.StrokeCap.Round,
+            strokeLineJoin = androidx.compose.ui.graphics.StrokeJoin.Round
+        ) {
+            moveTo(4f, 20f)
+            lineTo(8f, 19.2f)
+            lineTo(19.3f, 7.9f)
+            curveTo(20.3f, 6.9f, 20.3f, 5.3f, 19.3f, 4.3f)
+            curveTo(18.3f, 3.3f, 16.7f, 3.3f, 15.7f, 4.3f)
+            lineTo(4.4f, 15.6f)
+            lineTo(4f, 20f)
+            close()
+            moveTo(14.6f, 5.4f)
+            lineTo(18.6f, 9.4f)
         }
     }.build()

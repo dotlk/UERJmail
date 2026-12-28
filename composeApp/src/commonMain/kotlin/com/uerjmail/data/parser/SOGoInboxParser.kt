@@ -42,8 +42,8 @@ object SOGoInboxParser {
                 priority = parsePriority(row[6]),
                 relativeDate = row[7].jsonPrimitive.content,
                 size = row[8].jsonPrimitive.content,
-                flags = row[9].jsonArray.map {
-                    it.jsonPrimitive.content
+                flags = (row[9] as? JsonArray).orEmpty().mapNotNull {
+                    (it as? JsonPrimitive)?.contentOrNull
                 },
                 isAnswered = row[11].jsonPrimitive.int == 1,
                 isForwarded = row[12].jsonPrimitive.int == 1
@@ -111,14 +111,34 @@ object SOGoInboxParser {
     }
 
     private fun parseAddresses(element: JsonElement): List<EmailAddress> {
-        return element.jsonArray.map { addressElement ->
-            val address = addressElement.jsonObject
-
-            EmailAddress(
-                name = address["name"]?.jsonPrimitive?.content,
-                email = address.getValue("email").jsonPrimitive.content
-            )
+        val addresses = element as? JsonArray ?: return parseSingleAddress(element)
+        return addresses.mapNotNull { addressElement ->
+            when (addressElement) {
+                is JsonObject -> {
+                    val email = addressElement["email"]?.jsonPrimitive?.contentOrNull
+                        ?.takeIf(String::isNotBlank)
+                        ?: return@mapNotNull null
+                    EmailAddress(
+                        name = addressElement["name"]?.jsonPrimitive?.contentOrNull
+                            ?.takeIf(String::isNotBlank),
+                        email = email
+                    )
+                }
+                else -> parseSingleAddress(addressElement).firstOrNull()
+            }
         }
+    }
+
+    private fun parseSingleAddress(element: JsonElement): List<EmailAddress> {
+        val value = (element as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+        if (value.isBlank()) return emptyList()
+
+        val email = value.substringAfterLast('<', value).substringBefore('>').trim()
+        if ('@' !in email) return emptyList()
+
+        val name = value.substringBefore('<').trim().trim('"')
+            .takeIf { '<' in value && it.isNotBlank() }
+        return listOf(EmailAddress(name = name, email = email))
     }
 
     private fun parsePriority(element: JsonElement): EmailPriority? {

@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.background
@@ -50,6 +52,7 @@ import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusDirection
@@ -73,11 +76,14 @@ import com.uerjmail.data.parser.EmailBodySelector
 import com.uerjmail.data.remote.HttpClientFactory
 import com.uerjmail.data.remote.SOGoAuthService
 import com.uerjmail.data.remote.SOGoMailService
+import com.uerjmail.data.remote.SOGoComposeDraft
+import com.uerjmail.data.remote.SOGoOutgoingMessage
 import com.uerjmail.domain.model.EmailMessage
 import com.uerjmail.domain.model.FavoriteMessage
 import com.uerjmail.domain.model.Inbox
 import com.uerjmail.domain.model.MailFolder
 import com.uerjmail.ui.EmailMessageScreen
+import com.uerjmail.ui.ComposeEmailScreen
 import com.uerjmail.ui.DeveloperSignature
 import com.uerjmail.ui.ExternalImageLoader
 import com.uerjmail.ui.FavoriteButton
@@ -379,6 +385,16 @@ fun InboxScreen(
     var selectedMessage by remember {
         mutableStateOf<EmailMessage?>(null)
     }
+    var composeDraft by remember { mutableStateOf<SOGoComposeDraft?>(null) }
+    var isEditingExistingDraft by remember { mutableStateOf(false) }
+    var isCreatingComposeDraft by remember { mutableStateOf(false) }
+    var isComposeActionLoading by remember { mutableStateOf(false) }
+    var composeErrorMessage by remember { mutableStateOf<String?>(null) }
+    var composeTo by remember { mutableStateOf("") }
+    var composeCc by remember { mutableStateOf("") }
+    var composeBcc by remember { mutableStateOf("") }
+    var composeSubject by remember { mutableStateOf("") }
+    var composeBody by remember { mutableStateOf("") }
 
     var selectedFolder by remember {
         mutableStateOf(MailFolder.Inbox)
@@ -421,6 +437,156 @@ fun InboxScreen(
             "light" to mailboxActionIcon("theme_light"),
             "dark" to mailboxActionIcon("theme_dark")
         )
+    }
+
+    fun composeMessageValue(): SOGoOutgoingMessage {
+        fun recipients(value: String): List<String> = value
+            .split(',', ';', '\n')
+            .map(String::trim)
+            .filter(String::isNotBlank)
+            .map { recipient ->
+                if ('<' in recipient && recipient.endsWith(">")) recipient
+                else "<$recipient>"
+            }
+
+        return SOGoOutgoingMessage(
+            from = composeDraft?.from?.ifBlank { email } ?: email,
+            to = recipients(composeTo),
+            cc = recipients(composeCc),
+            bcc = recipients(composeBcc),
+            subject = composeSubject,
+            text = composeBody,
+            isHtml = false
+        )
+    }
+
+    fun loadDraftIntoComposer(draft: SOGoComposeDraft, isExisting: Boolean) {
+        composeDraft = draft
+        isEditingExistingDraft = isExisting
+        composeTo = draft.to.joinToString(", ")
+        composeCc = draft.cc.joinToString(", ")
+        composeBcc = draft.bcc.joinToString(", ")
+        composeSubject = draft.subject
+        composeBody = composerBodyAsPlainText(draft.text, draft.isHtml)
+    }
+
+    fun hasUnsavedComposeChanges(draft: SOGoComposeDraft): Boolean =
+        composeTo != draft.to.joinToString(", ") ||
+            composeCc != draft.cc.joinToString(", ") ||
+            composeBcc != draft.bcc.joinToString(", ") ||
+            composeSubject != draft.subject ||
+            composeBody != composerBodyAsPlainText(draft.text, draft.isHtml)
+
+    fun hasNewComposeContent(): Boolean =
+        composeTo.isNotBlank() || composeCc.isNotBlank() || composeBcc.isNotBlank() ||
+            composeSubject.isNotBlank() || composeBody.isNotBlank()
+
+    fun startComposing() {
+        if (isCreatingComposeDraft || composeDraft != null) return
+        isCreatingComposeDraft = true
+        composeErrorMessage = null
+        coroutineScope.launch {
+            mailService.createComposeDraft(email)
+                .onSuccess { draft ->
+                    loadDraftIntoComposer(draft, isExisting = false)
+                }
+                .onFailure { exception ->
+                    composeErrorMessage = exception.message
+                        ?: "Não foi possível iniciar uma nova mensagem."
+                }
+            isCreatingComposeDraft = false
+        }
+    }
+
+    fun editExistingDraft(folder: MailFolder, uid: Long) {
+        if (isCreatingComposeDraft || composeDraft != null) return
+        isCreatingComposeDraft = true
+        composeErrorMessage = null
+        coroutineScope.launch {
+            mailService.openComposeDraft(email, folder, uid)
+                .onSuccess { draft -> loadDraftIntoComposer(draft, isExisting = true) }
+                .onFailure { exception ->
+                    composeErrorMessage = exception.message
+                        ?: "Não foi possível abrir o rascunho."
+                }
+            isCreatingComposeDraft = false
+        }
+    }
+
+    fun closeComposer(saveDraft: Boolean) {
+        val draft = composeDraft ?: return
+        val hasContent = hasNewComposeContent()
+        if (!saveDraft || (!isEditingExistingDraft && !hasContent)) {
+            composeDraft = null
+            isEditingExistingDraft = false
+            composeErrorMessage = null
+            return
+        }
+        if (isEditingExistingDraft && !hasUnsavedComposeChanges(draft)) {
+            composeDraft = null
+            isEditingExistingDraft = false
+            composeErrorMessage = null
+            return
+        }
+        isComposeActionLoading = true
+        composeErrorMessage = null
+        coroutineScope.launch {
+            mailService.saveComposeDraft(draft, composeMessageValue())
+                .onSuccess {
+                    composeDraft = null
+                    isEditingExistingDraft = false
+                    selectedMessage = null
+                    if (selectedFolder == MailFolder.Drafts || showSaved) reloadKey++
+                }
+                .onFailure { exception ->
+                    composeErrorMessage = exception.message
+                        ?: "Não foi possível salvar o rascunho."
+                }
+            isComposeActionLoading = false
+        }
+    }
+
+    fun sendComposedMessage() {
+        val draft = composeDraft ?: return
+        val message = composeMessageValue()
+        val invalidRecipients = (message.to + message.cc + message.bcc).any { rawRecipient ->
+            val address = if ('<' in rawRecipient && rawRecipient.endsWith(">")) {
+                rawRecipient.substringAfterLast('<').removeSuffix(">")
+            } else rawRecipient
+            !address.contains('@') || address.substringAfterLast('@').let { domain ->
+                domain.isBlank() || !domain.contains('.')
+            }
+        }
+        if (message.to.isEmpty() && message.cc.isEmpty() && message.bcc.isEmpty()) {
+            composeErrorMessage = "Adicione pelo menos um destinatário."
+            return
+        }
+        if (invalidRecipients) {
+            composeErrorMessage = "Confira os endereços de e-mail informados."
+            return
+        }
+
+        isComposeActionLoading = true
+        composeErrorMessage = null
+        coroutineScope.launch {
+            mailService.sendComposeDraft(draft, message)
+                .onSuccess {
+                    composeDraft = null
+                    isEditingExistingDraft = false
+                    selectedMessage = null
+                    composeTo = ""
+                    composeCc = ""
+                    composeBcc = ""
+                    composeSubject = ""
+                    composeBody = ""
+                    reloadKey++
+                }
+                .onFailure { exception ->
+                    composeErrorMessage = exception.message
+                        ?: "Não foi possível enviar a mensagem."
+                }
+            isComposeActionLoading = false
+        }
     }
 
     fun toggleMessageFavorite(message: EmailMessage, folder: MailFolder) {
@@ -770,6 +936,39 @@ fun InboxScreen(
         isLoading = false
     }
 
+    if (isCreatingComposeDraft) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+        return
+    }
+
+    composeDraft?.let { draft ->
+        ComposeEmailScreen(
+            fromAddress = draft.from.ifBlank { email },
+            to = composeTo,
+            cc = composeCc,
+            bcc = composeBcc,
+            subject = composeSubject,
+            body = composeBody,
+            isSending = isComposeActionLoading,
+            errorMessage = composeErrorMessage,
+            isEditingDraft = isEditingExistingDraft,
+            hasUnsavedChanges = if (isEditingExistingDraft) {
+                hasUnsavedComposeChanges(draft)
+            } else hasNewComposeContent(),
+            onToChange = { composeTo = it; composeErrorMessage = null },
+            onCcChange = { composeCc = it; composeErrorMessage = null },
+            onBccChange = { composeBcc = it; composeErrorMessage = null },
+            onSubjectChange = { composeSubject = it },
+            onBodyChange = { composeBody = it },
+            onBack = { closeComposer(saveDraft = true) },
+            onCancel = { closeComposer(saveDraft = false) },
+            onSend = { sendComposedMessage() }
+        )
+        return
+    }
+
     if (selectedMessage != null) {
         val openMessage = selectedMessage!!
         val favoriteKey = Triple(email, selectedFolder, openMessage.uid)
@@ -793,6 +992,11 @@ fun InboxScreen(
             markReadErrorMessage = markReadErrorMessage,
             onMarkRead = {
                 markOpenMessageRead(openMessage, selectedFolder)
+            },
+            isDraft = selectedFolder == MailFolder.Drafts,
+            draftEditErrorMessage = composeErrorMessage,
+            onEditDraft = {
+                editExistingDraft(selectedFolder, openMessage.uid)
             },
             onBack = {
                 selectedMessage = null
@@ -980,6 +1184,7 @@ fun InboxScreen(
             }
         }
     ) {
+        Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
                 modifier = Modifier
@@ -1439,6 +1644,38 @@ fun InboxScreen(
             }
         }
 
+        if (selectedMessageKeys.isEmpty()) {
+            FloatingActionButton(
+                onClick = { startComposing() },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 20.dp, bottom = 20.dp),
+                shape = CircleShape,
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+            ) {
+                androidx.compose.material3.Icon(
+                    imageVector = mailboxActionIcon("compose"),
+                    contentDescription = "Escrever e-mail"
+                )
+            }
+        }
+
+        }
+
+        if (composeErrorMessage != null && composeDraft == null && !isCreatingComposeDraft) {
+            AlertDialog(
+                onDismissRequest = { composeErrorMessage = null },
+                title = { Text("Nova mensagem") },
+                text = { Text(composeErrorMessage.orEmpty()) },
+                confirmButton = {
+                    TextButton(onClick = { composeErrorMessage = null }) {
+                        Text("OK")
+                    }
+                }
+            )
+        }
+
         if (showBulkDeleteConfirmation) {
             val includesTrash = selectedMessages.any { (_, folder) -> folder == MailFolder.Trash }
             AlertDialog(
@@ -1560,6 +1797,12 @@ private fun mailboxIcon(name: String): androidx.compose.ui.graphics.vector.Image
                 "Mailbox_back" -> {
                     moveTo(15f, 18f); lineTo(9f, 12f); lineTo(15f, 6f)
                 }
+                "Mailbox_compose" -> {
+                    moveTo(12f, 20f); lineTo(5f, 20f); curveTo(3.9f, 20f, 3f, 19.1f, 3f, 18f)
+                    lineTo(3f, 6f); curveTo(3f, 4.9f, 3.9f, 4f, 5f, 4f); lineTo(15f, 4f)
+                    moveTo(14f, 18f); lineTo(20.5f, 11.5f); curveTo(21.3f, 10.7f, 21.3f, 9.4f, 20.5f, 8.6f)
+                    curveTo(19.7f, 7.8f, 18.4f, 7.8f, 17.6f, 8.6f); lineTo(11f, 15f); lineTo(10f, 19f); close()
+                }
                 "Mailbox_theme_system" -> {
                     moveTo(12f, 3f); lineTo(12f, 5f); moveTo(12f, 19f); lineTo(12f, 21f)
                     moveTo(3f, 12f); lineTo(5f, 12f); moveTo(19f, 12f); lineTo(21f, 12f)
@@ -1594,6 +1837,58 @@ private fun mailboxIcon(name: String): androidx.compose.ui.graphics.vector.Image
     }.build()
 }
 
+private val sogoPlainContentWrapperPattern = Regex(
+    "(?is)^\\s*<div\\b[^>]*\\bclass\\s*=\\s*['\"][^'\"]*\\bmailer_plaincontent\\b[^'\"]*['\"][^>]*>.*</div\\s*>\\s*$"
+)
+
+private fun composerBodyAsPlainText(body: String, isHtml: Boolean = false): String {
+    if (!isHtml && !sogoPlainContentWrapperPattern.containsMatchIn(body)) return body
+
+    val withoutTags = body
+        .replace(Regex("(?is)<(script|style)\\b[^>]*>.*?</\\1\\s*>"), "")
+        .replace(Regex("(?i)<br\\s*/?>"), "\n")
+        .replace(Regex("(?i)<li\\b[^>]*>"), "- ")
+        .replace(Regex("(?i)</(div|p|li|tr|h[1-6])\\s*>"), "\n")
+        .replace(Regex("<[^>]*>"), "")
+
+    val entityPattern = Regex("&(#x[0-9a-f]+|#[0-9]+|amp|lt|gt|quot|apos|nbsp);", RegexOption.IGNORE_CASE)
+    return entityPattern.replace(withoutTags) { match ->
+        val entity = match.groupValues[1]
+        when (entity.lowercase()) {
+            "amp" -> "&"
+            "lt" -> "<"
+            "gt" -> ">"
+            "quot" -> "\""
+            "apos" -> "'"
+            "nbsp" -> " "
+            else -> decodeNumericHtmlEntity(entity) ?: match.value
+        }
+    }
+        .replace("\r\n", "\n")
+        .replace(Regex("[\\t ]+\n"), "\n")
+        .replace(Regex("\n{3,}"), "\n\n")
+        .trim()
+}
+
+private fun decodeNumericHtmlEntity(entity: String): String? {
+    val codePoint = (if (entity.startsWith("#x", ignoreCase = true)) {
+        entity.drop(2).toIntOrNull(16)
+    } else if (entity.startsWith('#')) {
+        entity.drop(1).toIntOrNull()
+    } else {
+        null
+    }) ?: return null
+
+    if (codePoint !in 0..0x10FFFF || codePoint in 0xD800..0xDFFF) return null
+    if (codePoint <= 0xFFFF) return codePoint.toChar().toString()
+
+    val adjusted = codePoint - 0x10000
+    return buildString {
+        append((0xD800 + (adjusted shr 10)).toChar())
+        append((0xDC00 + (adjusted and 0x3FF)).toChar())
+    }
+}
+
 @Composable
 fun EmailDetailsScreen(
     email: String,
@@ -1610,6 +1905,9 @@ fun EmailDetailsScreen(
     isMarkingRead: Boolean,
     markReadErrorMessage: String?,
     onMarkRead: () -> Unit,
+    isDraft: Boolean,
+    draftEditErrorMessage: String?,
+    onEditDraft: () -> Unit,
     onBack: () -> Unit
 ) {
     var isLoading by remember {
@@ -1657,23 +1955,34 @@ fun EmailDetailsScreen(
     val body = remember(details?.parts) {
         EmailBodySelector.select(details?.parts)
     }
+    val displayBody = remember(body) {
+        val selectedBody = body
+        val isSogoWrappedPlainText = selectedBody != null &&
+            selectedBody.contentType.startsWith("text/plain", ignoreCase = true) &&
+            sogoPlainContentWrapperPattern.containsMatchIn(selectedBody.content)
+        if (isSogoWrappedPlainText) {
+            selectedBody?.copy(content = composerBodyAsPlainText(selectedBody.content, isHtml = true))
+        } else {
+            selectedBody
+        }
+    }
 
     val attachments = remember(details?.parts) {
         details?.parts?.findAttachments().orEmpty()
     }
 
-    LaunchedEffect(body?.content, body?.contentType, details?.parts) {
+    LaunchedEffect(displayBody?.content, displayBody?.contentType, details?.parts) {
         renderedHtml = null
 
-        if (body == null) {
+        if (displayBody == null) {
             return@LaunchedEffect
         }
 
         renderedHtml = if (
-            body.contentType.startsWith("text/html", ignoreCase = true)
+            displayBody.contentType.startsWith("text/html", ignoreCase = true)
         ) {
             val htmlWithInlineImages = mailService.embedInlineImages(
-                html = body.content,
+                html = displayBody.content,
                 parts = details?.parts
             )
 
@@ -1681,7 +1990,7 @@ fun EmailDetailsScreen(
                 htmlWithInlineImages
             )
         } else {
-            body.content
+            displayBody.content
         }
     }
 
@@ -1714,8 +2023,8 @@ fun EmailDetailsScreen(
         recipients = recipients,
         date = details?.date.orEmpty().ifBlank { message.relativeDate },
         darkTheme = darkTheme,
-        bodyContent = body?.content,
-        bodyContentType = body?.contentType,
+        bodyContent = displayBody?.content,
+        bodyContentType = displayBody?.contentType,
         renderedHtml = renderedHtml,
         emailResourceBaseUrl = details?.messageUrl,
         isLoading = isLoading,
@@ -1732,6 +2041,9 @@ fun EmailDetailsScreen(
         isDeleteLoading = isDeleteLoading,
         deleteErrorMessage = deleteErrorMessage,
         onDeleteMessage = onDeleteMessage,
+        isDraft = isDraft,
+        draftEditErrorMessage = draftEditErrorMessage,
+        onEditDraft = onEditDraft,
         attachments = attachments,
         email = email,
         mailService = mailService,
