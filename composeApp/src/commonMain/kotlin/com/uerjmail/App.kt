@@ -88,6 +88,7 @@ import com.uerjmail.domain.model.EmailMessage
 import com.uerjmail.domain.model.FavoriteMessage
 import com.uerjmail.domain.model.Inbox
 import com.uerjmail.domain.model.MailFolder
+import com.uerjmail.domain.model.NotificationMessageTarget
 import com.uerjmail.ui.EmailMessageScreen
 import com.uerjmail.ui.ComposeEmailScreen
 import com.uerjmail.ui.ComposeAttachmentFile
@@ -104,7 +105,12 @@ import uerjmail.composeapp.generated.resources.Res
 import uerjmail.composeapp.generated.resources.uerj_logo
 
 @Composable
-fun App(sessionStore: LoginSessionStore? = null) {
+fun App(
+    sessionStore: LoginSessionStore? = null,
+    onRequestNotifications: () -> Unit = {},
+    notificationMessageTarget: NotificationMessageTarget? = null,
+    onNotificationMessageHandled: () -> Unit = {}
+) {
     val systemDarkTheme = isSystemInDarkTheme()
     var darkThemeOverride by remember { mutableStateOf<Boolean?>(null) }
     val darkTheme = darkThemeOverride ?: systemDarkTheme
@@ -141,6 +147,7 @@ fun App(sessionStore: LoginSessionStore? = null) {
             } else {
                 authenticatedEmail = savedSession?.email
                 displayName = savedSession?.displayName.orEmpty()
+                if (savedSession != null) onRequestNotifications()
             }
             isRestoringSession = false
         }
@@ -166,6 +173,7 @@ fun App(sessionStore: LoginSessionStore? = null) {
                         activeSessionStore.saveSession(email, name)
                         authenticatedEmail = email
                         displayName = name
+                        onRequestNotifications()
                     }
                 )
             } else {
@@ -176,6 +184,11 @@ fun App(sessionStore: LoginSessionStore? = null) {
                     darkTheme = darkTheme,
                     themeIsSystem = darkThemeOverride == null,
                     onSetDarkTheme = { darkThemeOverride = it },
+                    notificationMessageTarget = notificationMessageTarget,
+                    onNotificationMessageHandled = onNotificationMessageHandled,
+                    onInboxMessageUidsObserved = { uids ->
+                        activeSessionStore.saveKnownInboxMessageUids(uids)
+                    },
                     onSignOut = {
                         activeSessionStore.clear()
                         authenticatedEmail = null
@@ -405,6 +418,9 @@ fun InboxScreen(
     darkTheme: Boolean,
     themeIsSystem: Boolean,
     onSetDarkTheme: (Boolean?) -> Unit,
+    notificationMessageTarget: NotificationMessageTarget?,
+    onNotificationMessageHandled: () -> Unit,
+    onInboxMessageUidsObserved: suspend (List<Long>) -> Unit,
     onSignOut: suspend () -> Unit
 ) {
     val attachmentOpener = rememberAttachmentOpener()
@@ -1180,7 +1196,12 @@ fun InboxScreen(
             }
         } else {
             val result = mailService.getFolder(email, selectedFolder)
-            result.onSuccess { loadedInbox -> inbox = loadedInbox }
+            result.onSuccess { loadedInbox ->
+                inbox = loadedInbox
+                if (selectedFolder == MailFolder.Inbox) {
+                    onInboxMessageUidsObserved(loadedInbox.messages.map { it.uid })
+                }
+            }
             result.onFailure { exception ->
                 errorMessage = exception.message ?: "Não foi possível carregar a caixa de entrada."
             }
@@ -1193,6 +1214,51 @@ fun InboxScreen(
         mailService.getUnreadCounts(email).onSuccess { freshCounts ->
             unreadCounts = unreadCounts.orEmpty() + freshCounts
         }
+    }
+
+    LaunchedEffect(email, notificationMessageTarget?.uid, inbox) {
+        val target = notificationMessageTarget ?: return@LaunchedEffect
+        if (!target.accountEmail.equals(email, ignoreCase = true)) {
+            onNotificationMessageHandled()
+            return@LaunchedEffect
+        }
+        if (selectedFolder != MailFolder.Inbox || showSaved) {
+            selectedFolder = MailFolder.Inbox
+            showSaved = false
+            selectedMessage = null
+            inbox = null
+            reloadKey++
+            return@LaunchedEffect
+        }
+
+        val loadedInbox = inbox ?: return@LaunchedEffect
+        val message = loadedInbox.messages.firstOrNull { it.uid == target.uid }
+            ?: EmailMessage(
+                uid = target.uid,
+                recipients = emptyList(),
+                hasAttachment = false,
+                isFlagged = false,
+                subject = target.subject,
+                senders = listOfNotNull(
+                    (target.senderName.ifBlank { target.senderEmail })
+                        .takeIf(String::isNotBlank)
+                        ?.let { nameOrEmail ->
+                            com.uerjmail.domain.model.EmailAddress(
+                                name = target.senderName.takeIf(String::isNotBlank),
+                                email = target.senderEmail.ifBlank { nameOrEmail }
+                            )
+                        }
+                ),
+                isRead = false,
+                priority = null,
+                relativeDate = "",
+                size = "",
+                flags = emptyList(),
+                isAnswered = false,
+                isForwarded = false
+            )
+        selectedMessage = message
+        onNotificationMessageHandled()
     }
 
     if (isCreatingComposeDraft) {

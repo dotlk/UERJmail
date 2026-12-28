@@ -3,6 +3,7 @@ package com.uerjmail.data.session
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import com.uerjmail.notifications.EmailNotificationScheduler
 import io.ktor.client.plugins.cookies.CookiesStorage
 import io.ktor.http.Cookie
 import io.ktor.http.Url
@@ -23,7 +24,8 @@ import android.util.Base64
 
 /** Stores the SOGo cookie jar and account label encrypted with an Android Keystore key. */
 class AndroidLoginSessionStore(context: Context) : LoginSessionStore {
-    private val preferences = context.applicationContext.getSharedPreferences(
+    private val appContext = context.applicationContext
+    private val preferences = appContext.getSharedPreferences(
         PREFERENCES_NAME,
         Context.MODE_PRIVATE
     )
@@ -47,12 +49,32 @@ class AndroidLoginSessionStore(context: Context) : LoginSessionStore {
 
     override suspend fun saveSession(email: String, displayName: String) {
         synchronized(lock) {
-            state = state.copy(email = email, displayName = displayName)
+            state = state.copy(
+                email = email,
+                displayName = displayName,
+                knownInboxMessageUids = null
+            )
+            persistState(state)
+        }
+    }
+
+    override suspend fun loadKnownInboxMessageUids(): List<Long>? = synchronized(lock) {
+        state.knownInboxMessageUids?.toList()
+    }
+
+    override suspend fun saveKnownInboxMessageUids(uids: List<Long>) {
+        synchronized(lock) {
+            if (state.email == null) return
+            val recentUids = (uids + state.knownInboxMessageUids.orEmpty())
+                .distinct()
+                .take(MAX_KNOWN_INBOX_UIDS)
+            state = state.copy(knownInboxMessageUids = recentUids)
             persistState(state)
         }
     }
 
     override suspend fun clear() {
+        EmailNotificationScheduler.cancel(appContext)
         (cookiesStorage as? PersistentCookieStorage)?.disableAndClear()
         synchronized(lock) {
             state = PersistedState()
@@ -220,6 +242,7 @@ class AndroidLoginSessionStore(context: Context) : LoginSessionStore {
     private data class PersistedState(
         val email: String? = null,
         val displayName: String? = null,
+        val knownInboxMessageUids: List<Long>? = null,
         val cookies: List<PersistedCookie> = emptyList()
     )
 
@@ -238,5 +261,6 @@ class AndroidLoginSessionStore(context: Context) : LoginSessionStore {
         const val GCM_TAG_LENGTH_BITS = 128
         const val KEY_IV = "iv"
         const val KEY_DATA = "encrypted_session"
+        const val MAX_KNOWN_INBOX_UIDS = 300
     }
 }

@@ -14,6 +14,8 @@ interface LoginSessionStore {
     suspend fun loadSession(): SavedLoginSession?
     suspend fun prepareForLogin()
     suspend fun saveSession(email: String, displayName: String)
+    suspend fun loadKnownInboxMessageUids(): List<Long>?
+    suspend fun saveKnownInboxMessageUids(uids: List<Long>)
     suspend fun clear()
 }
 
@@ -29,6 +31,10 @@ class InMemoryLoginSessionStore : LoginSessionStore {
     override suspend fun saveSession(email: String, displayName: String) {
         session = SavedLoginSession(email, displayName)
     }
+
+    override suspend fun loadKnownInboxMessageUids(): List<Long>? = null
+
+    override suspend fun saveKnownInboxMessageUids(uids: List<Long>) = Unit
 
     override suspend fun clear() {
         session = null
