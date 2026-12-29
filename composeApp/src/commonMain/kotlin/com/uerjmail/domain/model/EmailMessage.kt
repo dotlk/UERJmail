@@ -1,5 +1,8 @@
 package com.uerjmail.domain.model
 
+import kotlinx.serialization.Serializable
+
+@Serializable
 data class EmailMessage(
     val uid: Long,
     val recipients: List<EmailAddress>,
@@ -13,5 +16,6 @@ data class EmailMessage(
     val size: String,
     val flags: List<String>,
     val isAnswered: Boolean,
-    val isForwarded: Boolean
+    val isForwarded: Boolean,
+    val receivedAt: String? = null
 )

@@ -78,6 +78,8 @@ import com.uerjmail.data.parser.EmailBodySelector
 import com.uerjmail.data.remote.HttpClientFactory
 import com.uerjmail.data.remote.SOGoAuthService
 import com.uerjmail.data.remote.SOGoMailService
+import com.uerjmail.data.remote.mailLoadMessage
+import com.uerjmail.data.offline.OfflineMailCache
 import com.uerjmail.data.session.InMemoryLoginSessionStore
 import com.uerjmail.data.session.LoginSessionStore
 import com.uerjmail.data.remote.SOGoComposeDraft
@@ -101,12 +103,16 @@ import com.uerjmail.ui.FavoriteButton
 import com.uerjmail.ui.SenderAvatar
 import com.uerjmail.ui.savedStarCheckIcon
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import com.uerjmail.data.offline.syncOfflineInbox
 import uerjmail.composeapp.generated.resources.Res
 import uerjmail.composeapp.generated.resources.uerj_logo
 
 @Composable
 fun App(
     sessionStore: LoginSessionStore? = null,
+    offlineMailCache: OfflineMailCache? = null,
     onRequestNotifications: () -> Unit = {},
     notificationMessageTarget: NotificationMessageTarget? = null,
     onNotificationMessageHandled: () -> Unit = {}
@@ -143,6 +149,7 @@ fun App(
         LaunchedEffect(activeSessionStore) {
             val savedSession = runCatching { activeSessionStore.loadSession() }.getOrNull()
             if (savedSession != null && mailService.hasInvalidSession(savedSession.email)) {
+                offlineMailCache?.clearAccount(savedSession.email)
                 activeSessionStore.clear()
             } else {
                 authenticatedEmail = savedSession?.email
@@ -181,6 +188,7 @@ fun App(
                     email = authenticatedEmail!!,
                     displayName = displayName,
                     mailService = mailService,
+                    offlineMailCache = offlineMailCache,
                     darkTheme = darkTheme,
                     themeIsSystem = darkThemeOverride == null,
                     onSetDarkTheme = { darkThemeOverride = it },
@@ -190,6 +198,7 @@ fun App(
                         activeSessionStore.saveKnownInboxMessageUids(uids)
                     },
                     onSignOut = {
+                        offlineMailCache?.clearAccount(authenticatedEmail.orEmpty())
                         activeSessionStore.clear()
                         authenticatedEmail = null
                         displayName = ""
@@ -415,6 +424,7 @@ fun InboxScreen(
     email: String,
     displayName: String,
     mailService: SOGoMailService,
+    offlineMailCache: OfflineMailCache?,
     darkTheme: Boolean,
     themeIsSystem: Boolean,
     onSetDarkTheme: (Boolean?) -> Unit,
@@ -435,6 +445,9 @@ fun InboxScreen(
     var isLoading by remember {
         mutableStateOf(false)
     }
+    var isShowingOfflineData by remember { mutableStateOf(false) }
+    var offlineSyncStatus by remember { mutableStateOf<String?>(null) }
+    var offlineSyncJob by remember { mutableStateOf<Job?>(null) }
 
     var reloadKey by remember {
         mutableIntStateOf(0)
@@ -1183,8 +1196,12 @@ fun InboxScreen(
     }
 
     LaunchedEffect(email, folderLoadKey, showSaved, reloadKey) {
+        offlineSyncJob?.cancelAndJoin()
+        offlineSyncJob = null
         isLoading = true
         errorMessage = null
+        isShowingOfflineData = false
+        offlineSyncStatus = null
         inbox = null
         savedMessages = null
 
@@ -1192,7 +1209,7 @@ fun InboxScreen(
             val result = mailService.getFavorites(email)
             result.onSuccess { loadedMessages -> savedMessages = loadedMessages }
             result.onFailure { exception ->
-                errorMessage = exception.message ?: "Não foi possível carregar as mensagens salvas."
+                errorMessage = exception.mailLoadMessage("Não foi possível carregar as mensagens salvas.")
             }
         } else {
             val result = mailService.getFolder(email, selectedFolder)
@@ -1201,9 +1218,39 @@ fun InboxScreen(
                 if (selectedFolder == MailFolder.Inbox) {
                     onInboxMessageUidsObserved(loadedInbox.messages.map { it.uid })
                 }
+                if (selectedFolder == MailFolder.Inbox) {
+                    offlineMailCache?.let { cache ->
+                        offlineSyncStatus = null
+                        offlineSyncJob = coroutineScope.launch {
+                            offlineSyncStatus = syncOfflineInbox(
+                                email = email,
+                                inbox = loadedInbox,
+                                mailService = mailService,
+                                cache = cache
+                            ) { done, total ->
+                                offlineSyncStatus = "Sincronizando mensagens offline: $done/$total"
+                            }
+                        }
+                    }
+                }
             }
             result.onFailure { exception ->
-                errorMessage = exception.message ?: "Não foi possível carregar a caixa de entrada."
+                offlineMailCache?.pruneExpired()
+                val cached = offlineMailCache?.messages(email, selectedFolder).orEmpty()
+                if (cached.isNotEmpty()) {
+                    inbox = Inbox(
+                        maxQuota = 0L,
+                        usedSpace = 0L,
+                        messages = cached,
+                        threaded = false,
+                        syncToken = "",
+                        unseenCount = cached.count { !it.isRead },
+                        uids = cached.map { it.uid }
+                    )
+                    isShowingOfflineData = true
+                } else {
+                    errorMessage = exception.mailLoadMessage("Não foi possível carregar esta pasta.")
+                }
             }
         }
 
@@ -1318,6 +1365,7 @@ fun InboxScreen(
             message = openMessage,
             folder = selectedFolder,
             mailService = mailService,
+            offlineMailCache = offlineMailCache,
             darkTheme = darkTheme,
             isFavoriteLoading = favoriteRequests[favoriteKey] == true,
             favoriteErrorMessage = favoriteErrors[favoriteKey],
@@ -1608,6 +1656,26 @@ fun InboxScreen(
             HorizontalDivider()
 
             if (currentInbox != null || savedMessages != null) {
+                if (isShowingOfflineData) {
+                    Text(
+                        text = "Sem conexão. Exibindo mensagens salvas neste dispositivo.",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                }
+                offlineSyncStatus?.let { status ->
+                    Text(
+                        text = status,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2104,7 +2172,10 @@ fun InboxScreen(
                     TextButton(
                         onClick = {
                             showSignOutConfirmation = false
-                            coroutineScope.launch { onSignOut() }
+                            coroutineScope.launch {
+                                offlineSyncJob?.cancelAndJoin()
+                                onSignOut()
+                            }
                         }
                     ) { Text("Sair") }
                 },
@@ -2396,6 +2467,7 @@ fun EmailDetailsScreen(
     message: EmailMessage,
     folder: MailFolder,
     mailService: SOGoMailService,
+    offlineMailCache: OfflineMailCache?,
     darkTheme: Boolean,
     isFavoriteLoading: Boolean,
     favoriteErrorMessage: String?,
@@ -2423,6 +2495,7 @@ fun EmailDetailsScreen(
     var errorMessage by remember {
         mutableStateOf<String?>(null)
     }
+    var isShowingOfflineDetails by remember { mutableStateOf(false) }
 
     var renderedHtml by remember {
         mutableStateOf<String?>(null)
@@ -2431,6 +2504,7 @@ fun EmailDetailsScreen(
     LaunchedEffect(email, message.uid, folder) {
         isLoading = true
         errorMessage = null
+        isShowingOfflineDetails = false
         emailDetails = null
         renderedHtml = null
 
@@ -2442,11 +2516,20 @@ fun EmailDetailsScreen(
 
         result.onSuccess { details ->
             emailDetails = details
+            val receivedAt = offlineMailCache?.parseReceivedAtMillis(message.receivedAt)
+                ?: offlineMailCache?.parseReceivedAtMillis(details.date)
+            offlineMailCache?.saveOpenedDetails(email, folder, message, details, receivedAt)
         }
 
         result.onFailure { exception ->
-            errorMessage = exception.message
-                ?: "Não foi possível carregar a mensagem."
+            offlineMailCache?.pruneExpired()
+            val cached = offlineMailCache?.details(email, folder, message.uid)
+            if (cached != null) {
+                emailDetails = cached
+                isShowingOfflineDetails = true
+            } else {
+                errorMessage = exception.mailLoadMessage("Não foi possível carregar a mensagem.")
+            }
         }
 
         isLoading = false
@@ -2474,7 +2557,7 @@ fun EmailDetailsScreen(
         details?.parts?.findAttachments().orEmpty()
     }
 
-    LaunchedEffect(displayBody?.content, displayBody?.contentType, details?.parts) {
+    LaunchedEffect(displayBody?.content, displayBody?.contentType, details?.parts, isShowingOfflineDetails) {
         renderedHtml = null
 
         if (displayBody == null) {
@@ -2484,14 +2567,13 @@ fun EmailDetailsScreen(
         renderedHtml = if (
             displayBody.contentType.startsWith("text/html", ignoreCase = true)
         ) {
-            val htmlWithInlineImages = mailService.embedInlineImages(
-                html = displayBody.content,
-                parts = details?.parts
-            )
-
-            ExternalImageLoader.enableExternalImages(
-                htmlWithInlineImages
-            )
+            if (isShowingOfflineDetails) {
+                displayBody.content
+            } else {
+                ExternalImageLoader.enableExternalImages(
+                    mailService.embedInlineImages(html = displayBody.content, parts = details?.parts)
+                )
+            }
         } else {
             displayBody.content
         }
@@ -2532,6 +2614,9 @@ fun EmailDetailsScreen(
         emailResourceBaseUrl = details?.messageUrl,
         isLoading = isLoading,
         errorMessage = errorMessage,
+        statusMessage = if (isShowingOfflineDetails) {
+            "Sem conexão. Esta mensagem está salva neste dispositivo; anexos exigem conexão para baixar."
+        } else null,
         isRead = message.isRead,
         isMarkingRead = isMarkingRead,
         markReadErrorMessage = markReadErrorMessage,

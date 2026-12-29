@@ -23,6 +23,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.client.request.forms.MultiPartFormDataContent
 import io.ktor.client.request.forms.formData
 import io.ktor.http.contentType
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -560,6 +561,12 @@ class SOGoMailService(
         email: String,
         folder: MailFolder,
         flaggedOnly: Int? = null
+    ): Result<Inbox> = requestFolder(email, folder, flaggedOnly)
+
+    private suspend fun requestFolder(
+        email: String,
+        folder: MailFolder,
+        flaggedOnly: Int? = null
     ): Result<Inbox> {
         return try {
             val username = email.trim()
@@ -638,6 +645,8 @@ class SOGoMailService(
             }
 
             Result.success(SOGoInboxParser.parse(responseBody))
+        } catch (exception: CancellationException) {
+            throw exception
         } catch (exception: Exception) {
             Result.failure(exception)
         }
@@ -708,6 +717,8 @@ class SOGoMailService(
             Result.success(
                 SOGoEmailParser.parse(responseBody).copy(messageUrl = emailUrl)
             )
+        } catch (exception: CancellationException) {
+            throw exception
         } catch (exception: Exception) {
             Result.failure(exception)
         }

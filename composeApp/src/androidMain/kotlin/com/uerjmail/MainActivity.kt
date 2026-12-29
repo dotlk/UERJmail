@@ -10,12 +10,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.mutableStateOf
 import com.uerjmail.data.session.AndroidLoginSessionStore
+import com.uerjmail.data.offline.RoomOfflineMailCache
 import com.uerjmail.domain.model.NotificationMessageTarget
 import com.uerjmail.notifications.EmailNotificationIntent
 import com.uerjmail.notifications.EmailNotificationScheduler
 
 class MainActivity : ComponentActivity() {
     private lateinit var sessionStore: AndroidLoginSessionStore
+    private lateinit var offlineMailCache: RoomOfflineMailCache
     private val notificationMessageTarget = mutableStateOf<NotificationMessageTarget?>(null)
     private val notificationPreferences by lazy {
         getSharedPreferences("uerjmail_notification_preferences", MODE_PRIVATE)
@@ -29,11 +31,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         sessionStore = AndroidLoginSessionStore(applicationContext)
+        offlineMailCache = RoomOfflineMailCache(applicationContext)
         notificationMessageTarget.value = targetFrom(intent)
 
         setContent {
             App(
                 sessionStore = sessionStore,
+                offlineMailCache = offlineMailCache,
                 onRequestNotifications = ::requestEmailNotifications,
                 notificationMessageTarget = notificationMessageTarget.value,
                 onNotificationMessageHandled = ::clearNotificationMessageTarget

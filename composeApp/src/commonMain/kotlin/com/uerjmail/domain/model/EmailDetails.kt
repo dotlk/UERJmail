@@ -1,6 +1,9 @@
 
 package com.uerjmail.domain.model
 
+import kotlinx.serialization.Serializable
+
+@Serializable
 data class EmailDetails(
     val from: List<EmailAddress> = emptyList(),
     val to: List<EmailAddress> = emptyList(),
@@ -14,6 +17,7 @@ data class EmailDetails(
     val parts: EmailPart? = null
 )
 
+@Serializable
 data class EmailPart(
     val contentType: String? = null,
     val type: String? = null,

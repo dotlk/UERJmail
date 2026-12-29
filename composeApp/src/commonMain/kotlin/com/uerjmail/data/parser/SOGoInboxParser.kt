@@ -20,11 +20,66 @@ object SOGoInboxParser {
             return parseEmptyFolder(root)
         }
 
-        val quotas = root.getValue("quotas").jsonObject
+        // A non-empty headers payload must contain the complete column row even
+        // when it has no message rows. Reject truncated responses instead of
+        // treating them as a real empty folder and pruning its offline cache.
+        val columns = headers.firstOrNull() as? JsonArray
+            ?: throw IllegalArgumentException("Resposta do SOGo com cabeÃ§alhos invÃ¡lidos.")
+        require(columns.size >= 13) {
+            "Resposta do SOGo com cabeÃ§alhos incompletos."
+        }
 
+        val quotas = root["quotas"] as? JsonObject
+        val parsedMessages = parseHeaderRows(headers)
+        val uids = (root["uids"] as? JsonArray)?.let(::uidsFromRows).orEmpty()
+        val messagesByUid = parsedMessages.associateBy(EmailMessage::uid)
+        val messages = if (
+            uids.size == parsedMessages.size &&
+            uids.toSet() == messagesByUid.keys
+        ) {
+            uids.map { uid -> messagesByUid.getValue(uid) }
+        } else {
+            parsedMessages
+        }
+
+        return Inbox(
+            maxQuota = quotas?.longValueOrDefault("maxQuota", 0L) ?: 0L,
+            usedSpace = quotas?.longValueOrDefault("usedSpace", 0L) ?: 0L,
+            messages = messages,
+            threaded = (root["threaded"] as? JsonPrimitive)?.intOrNull == 1,
+            syncToken = (root["syncToken"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+            unseenCount = (root["unseenCount"] as? JsonPrimitive)?.intOrNull ?: 0,
+            uids = uids
+        )
+    }
+
+    fun parseHeaders(json: String): List<EmailMessage> =
+        parseHeaderRows(Json.parseToJsonElement(json).jsonArray)
+
+    fun parseUids(json: String): List<Long> {
+        val root = Json.parseToJsonElement(json).jsonObject
+        val rows = root["uids"] as? JsonArray
+            ?: throw IllegalArgumentException("O SOGo não retornou a lista de UIDs.")
+        return uidsFromRows(rows)
+    }
+
+    private fun uidsFromRows(rows: JsonArray): List<Long> = rows.mapNotNull { entry ->
+        // A threaded inbox sends rows in the form [uid, level, first].
+        val uid = if (entry is JsonArray) entry.firstOrNull() else entry
+        (uid as? JsonPrimitive)?.longOrNull
+    }
+
+    private fun parseHeaderRows(headers: JsonArray): List<EmailMessage> {
         // A posição 0 contém os nomes das colunas.
         // Cada posição seguinte contém uma mensagem.
-        val parsedMessages = headers.drop(1).map { element ->
+        val columns = headers.firstOrNull()?.jsonArray.orEmpty().map {
+            it.jsonPrimitive.contentOrNull.orEmpty().trim().lowercase()
+        }
+        val dateColumn = columns.indexOfFirst {
+            it in setOf("date", "arrival", "received", "receivedat", "received_at")
+        }
+
+        return headers.drop(1).map { element ->
             val row = element.jsonArray
 
             require(row.size >= 13) {
@@ -46,32 +101,10 @@ object SOGoInboxParser {
                     (it as? JsonPrimitive)?.contentOrNull
                 },
                 isAnswered = row[11].jsonPrimitive.int == 1,
-                isForwarded = row[12].jsonPrimitive.int == 1
+                isForwarded = row[12].jsonPrimitive.int == 1,
+                receivedAt = (row.getOrNull(dateColumn) as? JsonPrimitive)?.contentOrNull
             )
         }
-
-        val uids = root.getValue("uids").jsonArray.map {
-            it.jsonPrimitive.long
-        }
-        val messagesByUid = parsedMessages.associateBy(EmailMessage::uid)
-        val messages = if (
-            uids.size == parsedMessages.size &&
-            uids.toSet() == messagesByUid.keys
-        ) {
-            uids.map { uid -> messagesByUid.getValue(uid) }
-        } else {
-            parsedMessages
-        }
-
-        return Inbox(
-            maxQuota = quotas.getValue("maxQuota").jsonPrimitive.content.toLong(),
-            usedSpace = quotas.getValue("usedSpace").jsonPrimitive.content.toLong(),
-            messages = messages,
-            threaded = root.getValue("threaded").jsonPrimitive.int == 1,
-            syncToken = root.getValue("syncToken").jsonPrimitive.content,
-            unseenCount = root.getValue("unseenCount").jsonPrimitive.int,
-            uids = uids
-        )
     }
 
     private fun parseEmptyFolder(root: JsonObject): Inbox {

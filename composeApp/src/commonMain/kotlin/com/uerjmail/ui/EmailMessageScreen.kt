@@ -46,6 +46,7 @@ fun EmailMessageScreen(
     darkTheme: Boolean,
     isLoading: Boolean,
     errorMessage: String?,
+    statusMessage: String? = null,
     isRead: Boolean,
     isMarkingRead: Boolean,
     markReadErrorMessage: String?,
@@ -76,6 +77,19 @@ fun EmailMessageScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = if (showReplyFab) 104.dp else 28.dp)
         ) {
+        statusMessage?.let { message ->
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = message,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
