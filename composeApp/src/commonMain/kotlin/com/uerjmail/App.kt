@@ -1,13 +1,11 @@
-﻿
+
 package com.uerjmail
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,22 +19,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -45,7 +37,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -57,24 +48,12 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.vector.path
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.uerjmail.data.parser.EmailBodySelector
 import com.uerjmail.data.remote.HttpClientFactory
 import com.uerjmail.data.remote.SOGoAuthService
 import com.uerjmail.data.remote.SOGoMailService
@@ -91,16 +70,20 @@ import com.uerjmail.domain.model.FavoriteMessage
 import com.uerjmail.domain.model.Inbox
 import com.uerjmail.domain.model.MailFolder
 import com.uerjmail.domain.model.NotificationMessageTarget
-import com.uerjmail.ui.EmailMessageScreen
 import com.uerjmail.ui.ComposeEmailScreen
+import com.uerjmail.ui.EmailDetailsScreen
+import com.uerjmail.ui.EmailMessageRow
+import com.uerjmail.ui.LoginScreen
+import com.uerjmail.ui.ComposerReplyContent
+import com.uerjmail.ui.mailFolderIcon
+import com.uerjmail.ui.mailboxActionIcon
+import com.uerjmail.ui.plainTextAsHtml
+import com.uerjmail.ui.splitReplyContent
 import com.uerjmail.ui.ComposeAttachmentFile
 import com.uerjmail.ui.ComposeAttachmentItem
 import com.uerjmail.ui.rememberComposeAttachmentPicker
 import com.uerjmail.ui.rememberAttachmentOpener
 import com.uerjmail.ui.DeveloperSignature
-import com.uerjmail.ui.ExternalImageLoader
-import com.uerjmail.ui.FavoriteButton
-import com.uerjmail.ui.SenderAvatar
 import com.uerjmail.ui.savedStarCheckIcon
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
@@ -207,216 +190,6 @@ fun App(
             }
         }
     }
-}
-
-@Composable
-fun LoginScreen(
-    authService: SOGoAuthService,
-    sessionStore: LoginSessionStore,
-    onLoginSuccess: suspend (String, String) -> Unit
-) {
-    var email by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-
-    var isLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-
-    val coroutineScope = rememberCoroutineScope()
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val keyboardVisible = rememberKeyboardVisible()
-    val emailBringIntoViewRequester = remember { BringIntoViewRequester() }
-    val passwordBringIntoViewRequester = remember { BringIntoViewRequester() }
-    var emailIsFocused by remember { mutableStateOf(false) }
-    var passwordIsFocused by remember { mutableStateOf(false) }
-    val compactForInput = keyboardVisible && (emailIsFocused || passwordIsFocused)
-
-    LaunchedEffect(keyboardVisible, emailIsFocused) {
-        if (keyboardVisible && emailIsFocused) emailBringIntoViewRequester.bringIntoView()
-    }
-    LaunchedEffect(keyboardVisible, passwordIsFocused) {
-        if (keyboardVisible && passwordIsFocused) passwordBringIntoViewRequester.bringIntoView()
-    }
-
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .imePadding()
-            .background(MaterialTheme.colorScheme.background)
-    ) {
-        val viewportHeight = maxHeight
-        val viewportWidth = maxWidth
-        Column(
-            modifier = Modifier.fillMaxSize()
-        ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(
-                            min = (viewportHeight - (if (compactForInput) 16.dp else 56.dp))
-                                .coerceAtLeast(0.dp)
-                        )
-                        .padding(
-                            horizontal = if (viewportWidth < 360.dp) 16.dp else 24.dp,
-                            vertical = if (compactForInput) 8.dp else 32.dp
-                        ),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    if (compactForInput) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                    } else {
-                        LoginBrand()
-                        Spacer(modifier = Modifier.height(32.dp))
-                    }
-
-                    Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(28.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
-        ) {
-            Column(
-                modifier = Modifier.padding(
-                    if (viewportWidth < 360.dp) 16.dp else 22.dp
-                ),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Text(
-                    "Acesse sua conta",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    "Entre com sua conta institucional.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
-                    value = email,
-                    onValueChange = {
-                        email = it
-                        if (errorMessage != null) errorMessage = null
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .bringIntoViewRequester(emailBringIntoViewRequester)
-                        .onFocusChanged { emailIsFocused = it.isFocused },
-                    label = { Text("E-mail institucional") },
-                    placeholder = { Text("seuemail@graduacao.uerj.br") },
-                    shape = RoundedCornerShape(16.dp),
-                    singleLine = true,
-                    maxLines = 1,
-                    enabled = !isLoading,
-                    textStyle = if (viewportWidth < 360.dp) {
-                        MaterialTheme.typography.bodyMedium
-                    } else {
-                        MaterialTheme.typography.bodyLarge
-                    },
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Email,
-                        imeAction = ImeAction.Next
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onNext = { focusManager.moveFocus(FocusDirection.Down) }
-                    )
-                )
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = {
-                        password = it
-                        if (errorMessage != null) errorMessage = null
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .bringIntoViewRequester(passwordBringIntoViewRequester)
-                        .onFocusChanged { passwordIsFocused = it.isFocused },
-                    label = { Text("Senha") },
-                    shape = RoundedCornerShape(16.dp),
-                    singleLine = true,
-                    enabled = !isLoading,
-                    visualTransformation = PasswordVisualTransformation(),
-                    textStyle = MaterialTheme.typography.bodyLarge,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Password,
-                        imeAction = ImeAction.Done
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onDone = { keyboardController?.hide() }
-                    )
-                )
-                Button(
-                    onClick = {
-                coroutineScope.launch {
-                    isLoading = true
-                    errorMessage = null
-
-                    sessionStore.prepareForLogin()
-
-                    val result = authService.login(
-                        email = email.trim(),
-                        password = password
-                    )
-
-                    result.onSuccess { response ->
-                        onLoginSuccess(
-                            email.trim(),
-                            response.cn ?: "Usuário"
-                        )
-                    }
-
-                    result.onFailure { exception ->
-                        errorMessage = exception.message
-                            ?: "Não foi possível realizar o login."
-                    }
-
-                    isLoading = false
-                }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(),
-                    enabled = email.isNotBlank() && password.isNotBlank() && !isLoading
-                ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Text("Entrar", style = MaterialTheme.typography.labelLarge)
-                    }
-                }
-                errorMessage?.let { message ->
-                    Text(
-                        text = message,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
-            }
-                }
-            }
-            if (!compactForInput) {
-                DeveloperSignature(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 16.dp)
-                )
-            }
-        }
-    }
-}
 }
 
 @Composable
@@ -1885,160 +1658,37 @@ fun InboxScreen(
                             }
                         ) { (message, messageFolder) ->
                             val selectionKey = messageFolder to message.uid
-                            val isSelected = selectionKey in selectedMessageKeys
-                            androidx.compose.material3.Surface(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 4.dp)
-                                    .semantics {
-                                        stateDescription = if (message.isRead) "Lida" else "Não lida"
+                            EmailMessageRow(
+                                message = message,
+                                isSelected = selectionKey in selectedMessageKeys,
+                                isBulkActionLoading = isBulkActionLoading,
+                                attachmentIcon = attachmentIcon,
+                                favoriteErrorMessage = favoriteErrors[
+                                    Triple(email, messageFolder, message.uid)
+                                ],
+                                isFavoriteLoading = favoriteRequests[
+                                    Triple(email, messageFolder, message.uid)
+                                ] == true,
+                                onClick = {
+                                    if (selectedMessageKeys.isNotEmpty()) {
+                                        toggleMessageSelection(messageFolder, message.uid)
+                                    } else {
+                                        selectedFolder = messageFolder
+                                        selectedMessage = message
+                                        deleteErrorMessage = null
+                                        markReadErrorMessage = null
                                     }
-                                    .combinedClickable(
-                                        enabled = !isBulkActionLoading,
-                                        onClick = {
-                                            if (selectedMessageKeys.isNotEmpty()) {
-                                                toggleMessageSelection(messageFolder, message.uid)
-                                            } else {
-                                                selectedFolder = messageFolder
-                                                selectedMessage = message
-                                                deleteErrorMessage = null
-                                                markReadErrorMessage = null
-                                            }
-                                        },
-                                        onLongClick = {
-                                            toggleMessageSelection(messageFolder, message.uid)
-                                        }
-                                    ),
-                                shape = MaterialTheme.shapes.large,
-                                border = androidx.compose.foundation.BorderStroke(
-                                    width = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(
-                                        alpha = if (message.isRead) 0.78f else 0.62f
-                                    )
-                                ),
-                                color = if (message.isRead) {
-                                    MaterialTheme.colorScheme.surface
-                                } else {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+                                },
+                                onLongClick = {
+                                    toggleMessageSelection(messageFolder, message.uid)
+                                },
+                                onDeselect = {
+                                    toggleMessageSelection(messageFolder, message.uid)
+                                },
+                                onToggleFavorite = {
+                                    toggleMessageFavorite(message, messageFolder)
                                 }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                                    verticalAlignment = Alignment.Top
-                                ) {
-                                    if (isSelected) {
-                                        Checkbox(
-                                            checked = true,
-                                            onCheckedChange = { checked ->
-                                                if (!checked) {
-                                                    toggleMessageSelection(messageFolder, message.uid)
-                                                }
-                                            },
-                                            enabled = !isBulkActionLoading,
-                                            modifier = Modifier
-                                                .padding(end = 4.dp)
-                                                .semantics {
-                                                    contentDescription = "Desmarcar mensagem: " +
-                                                        message.subject.ifBlank { "Sem assunto" }
-                                                }
-                                        )
-                                    }
-                                    SenderAvatar(
-                                        name = message.senders.firstOrNull()?.name,
-                                        email = message.senders.firstOrNull()?.email,
-                                        size = 42.dp,
-                                        modifier = Modifier.padding(top = 2.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(14.dp))
-                                    androidx.compose.foundation.layout.Box(
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Column(modifier = Modifier.fillMaxWidth()) {
-                                            Text(
-                                                text = message.senders.firstOrNull()?.name
-                                                    ?: message.senders.firstOrNull()?.email
-                                                    ?: "Remetente desconhecido",
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(end = 48.dp),
-                                                style = if (message.isRead) MaterialTheme.typography.bodyMedium
-                                                    else MaterialTheme.typography.titleSmall,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Spacer(modifier = Modifier.height(5.dp))
-                                            Text(
-                                                text = message.subject.ifBlank { "(Sem assunto)" },
-                                                style = if (message.isRead) MaterialTheme.typography.bodyMedium
-                                                    else MaterialTheme.typography.titleSmall,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Spacer(modifier = Modifier.height(4.dp))
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                if (message.hasAttachment) {
-                                                    androidx.compose.material3.Icon(
-                                                        imageVector = attachmentIcon,
-                                                        contentDescription = null,
-                                                        modifier = Modifier.padding(end = 4.dp),
-                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
-                                                }
-                                                Text(
-                                                    text = if (message.hasAttachment) "Anexo" else "Toque para abrir mensagem",
-                                                    modifier = Modifier.weight(1f),
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                if (!message.isRead) {
-                                                    Spacer(modifier = Modifier.width(8.dp))
-                                                    androidx.compose.foundation.layout.Box(
-                                                        modifier = Modifier
-                                                            .padding(start = 2.dp)
-                                                            .width(7.dp)
-                                                            .height(7.dp)
-                                                            .background(MaterialTheme.colorScheme.primary, androidx.compose.foundation.shape.CircleShape)
-                                                    )
-                                                }
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Text(
-                                                    text = message.relativeDate,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
-                                            favoriteErrors[
-                                                Triple(email, messageFolder, message.uid)
-                                            ]?.let { favoriteError ->
-                                                Text(
-                                                    text = favoriteError,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.error
-                                                )
-                                            }
-                                        }
-                                        FavoriteButton(
-                                            isFavorite = message.isFlagged,
-                                            isLoading = favoriteRequests[
-                                                Triple(email, messageFolder, message.uid)
-                                            ] == true,
-                                            onClick = {
-                                                toggleMessageFavorite(message, messageFolder)
-                                            },
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .offset(y = (-14).dp)
-                                        )
-                                    }
-                                }
-                            }
+                            )
                         }
                         if (visibleMessages.size < filteredMessages.size) {
                             item(key = "load_more_messages") {
@@ -2204,455 +1854,4 @@ fun InboxScreen(
             )
         }
     }
-}
-
-private fun mailFolderIcon(folder: MailFolder): androidx.compose.ui.graphics.vector.ImageVector =
-    mailboxIcon("MailFolder_${folder.name}")
-
-private fun mailboxActionIcon(action: String): androidx.compose.ui.graphics.vector.ImageVector =
-    mailboxIcon("Mailbox_$action")
-
-private fun mailboxIcon(name: String): androidx.compose.ui.graphics.vector.ImageVector {
-    return androidx.compose.ui.graphics.vector.ImageVector.Builder(
-        name = name,
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f
-    ).apply {
-        this.path(
-            stroke = androidx.compose.ui.graphics.SolidColor(androidx.compose.ui.graphics.Color.Black),
-            strokeLineWidth = 1.8f,
-            strokeLineCap = androidx.compose.ui.graphics.StrokeCap.Round,
-            strokeLineJoin = androidx.compose.ui.graphics.StrokeJoin.Round
-        ) {
-            when (name) {
-                "MailFolder_Inbox" -> {
-                    moveTo(3f, 5f); lineTo(21f, 5f); lineTo(21f, 19f); lineTo(3f, 19f); close()
-                    moveTo(3f, 12f); lineTo(8f, 12f); lineTo(10f, 15f); lineTo(14f, 15f); lineTo(16f, 12f); lineTo(21f, 12f)
-                }
-                "MailFolder_Drafts" -> {
-                    moveTo(14f, 2f); lineTo(6f, 2f); curveTo(4.9f, 2f, 4f, 2.9f, 4f, 4f)
-                    lineTo(4f, 20f); curveTo(4f, 21.1f, 4.9f, 22f, 6f, 22f); lineTo(18f, 22f)
-                    curveTo(19.1f, 22f, 20f, 21.1f, 20f, 20f); lineTo(20f, 8f); close()
-                    moveTo(14f, 2f); lineTo(14f, 8f); lineTo(20f, 8f)
-                    moveTo(8f, 13f); lineTo(16f, 13f); moveTo(8f, 17f); lineTo(14f, 17f)
-                }
-                "MailFolder_Sent" -> {
-                    moveTo(22f, 2f); lineTo(11f, 13f); moveTo(22f, 2f); lineTo(15f, 22f)
-                    lineTo(11f, 13f); lineTo(2f, 9f); close()
-                }
-                "MailFolder_Trash" -> {
-                    moveTo(3f, 6f); lineTo(21f, 6f); moveTo(8f, 6f); lineTo(8f, 4f); lineTo(16f, 4f); lineTo(16f, 6f)
-                    moveTo(19f, 6f); lineTo(18f, 20f); lineTo(6f, 20f); lineTo(5f, 6f)
-                    moveTo(10f, 11f); lineTo(10f, 16f); moveTo(14f, 11f); lineTo(14f, 16f)
-                }
-                "MailFolder_Junk" -> {
-                    moveTo(12f, 22f); curveTo(12f, 22f, 20f, 18f, 20f, 11f); lineTo(20f, 5f); lineTo(12f, 2f)
-                    lineTo(4f, 5f); lineTo(4f, 11f); curveTo(4f, 18f, 12f, 22f, 12f, 22f); close()
-                    moveTo(12f, 8f); lineTo(12f, 12f); moveTo(12f, 16f); lineTo(12.01f, 16f)
-                }
-                "Mailbox_menu" -> {
-                    moveTo(3f, 6f); lineTo(21f, 6f); moveTo(3f, 12f); lineTo(21f, 12f); moveTo(3f, 18f); lineTo(21f, 18f)
-                }
-                "Mailbox_refresh" -> {
-                    moveTo(20f, 11f); curveTo(19.5f, 6.5f, 14.8f, 3f, 10.2f, 4.2f); curveTo(7.8f, 4.8f, 6f, 6.2f, 5f, 8f)
-                    moveTo(4f, 4f); lineTo(4f, 8f); lineTo(8f, 8f)
-                    moveTo(4f, 13f); curveTo(4.5f, 17.5f, 9.2f, 21f, 13.8f, 19.8f); curveTo(16.2f, 19.2f, 18f, 17.8f, 19f, 16f)
-                    moveTo(20f, 20f); lineTo(20f, 16f); lineTo(16f, 16f)
-                }
-                "Mailbox_back" -> {
-                    moveTo(15f, 18f); lineTo(9f, 12f); lineTo(15f, 6f)
-                }
-                "Mailbox_compose" -> {
-                    moveTo(12f, 20f); lineTo(5f, 20f); curveTo(3.9f, 20f, 3f, 19.1f, 3f, 18f)
-                    lineTo(3f, 6f); curveTo(3f, 4.9f, 3.9f, 4f, 5f, 4f); lineTo(15f, 4f)
-                    moveTo(14f, 18f); lineTo(20.5f, 11.5f); curveTo(21.3f, 10.7f, 21.3f, 9.4f, 20.5f, 8.6f)
-                    curveTo(19.7f, 7.8f, 18.4f, 7.8f, 17.6f, 8.6f); lineTo(11f, 15f); lineTo(10f, 19f); close()
-                }
-                "Mailbox_theme_system" -> {
-                    moveTo(12f, 3f); lineTo(12f, 5f); moveTo(12f, 19f); lineTo(12f, 21f)
-                    moveTo(3f, 12f); lineTo(5f, 12f); moveTo(19f, 12f); lineTo(21f, 12f)
-                    moveTo(5.6f, 5.6f); lineTo(7f, 7f); moveTo(17f, 17f); lineTo(18.4f, 18.4f)
-                    moveTo(18.4f, 5.6f); lineTo(17f, 7f); moveTo(7f, 17f); lineTo(5.6f, 18.4f)
-                    moveTo(16f, 12f); curveTo(16f, 14.2f, 14.2f, 16f, 12f, 16f)
-                    curveTo(9.8f, 16f, 8f, 14.2f, 8f, 12f); curveTo(8f, 9.8f, 9.8f, 8f, 12f, 8f)
-                    curveTo(14.2f, 8f, 16f, 9.8f, 16f, 12f)
-                }
-                "Mailbox_theme_light" -> {
-                    moveTo(16f, 12f); curveTo(16f, 14.2f, 14.2f, 16f, 12f, 16f)
-                    curveTo(9.8f, 16f, 8f, 14.2f, 8f, 12f); curveTo(8f, 9.8f, 9.8f, 8f, 12f, 8f)
-                    curveTo(14.2f, 8f, 16f, 9.8f, 16f, 12f)
-                    moveTo(12f, 2f); lineTo(12f, 5f); moveTo(12f, 19f); lineTo(12f, 22f)
-                    moveTo(2f, 12f); lineTo(5f, 12f); moveTo(19f, 12f); lineTo(22f, 12f)
-                    moveTo(4.9f, 4.9f); lineTo(7f, 7f); moveTo(17f, 17f); lineTo(19.1f, 19.1f)
-                    moveTo(19.1f, 4.9f); lineTo(17f, 7f); moveTo(7f, 17f); lineTo(4.9f, 19.1f)
-                }
-                "Mailbox_theme_dark" -> {
-                    moveTo(20f, 15.2f); curveTo(18.4f, 16.3f, 16.5f, 17f, 14.4f, 17f)
-                    curveTo(9.2f, 17f, 5f, 12.8f, 5f, 7.6f); curveTo(5f, 5.5f, 5.7f, 3.6f, 6.8f, 2f)
-                    curveTo(2.8f, 4f, 1f, 8.3f, 2.2f, 12.5f); curveTo(3.6f, 17.6f, 8.9f, 20.8f, 14f, 19.4f)
-                    curveTo(16.7f, 18.7f, 18.8f, 17.1f, 20f, 15.2f)
-                }
-                else -> {
-                    moveTo(21f, 8f); lineTo(21f, 21f); lineTo(3f, 21f); lineTo(3f, 3f); lineTo(15f, 3f); close()
-                    moveTo(13f, 3f); lineTo(13f, 9f); lineTo(21f, 9f)
-                    moveTo(8f, 13f); lineTo(16f, 13f); moveTo(8f, 17f); lineTo(14f, 17f)
-                }
-            }
-        }
-    }.build()
-}
-
-private val sogoPlainContentWrapperPattern = Regex(
-    "(?is)^\\s*<div\\b[^>]*\\bclass\\s*=\\s*['\"][^'\"]*\\bmailer_plaincontent\\b[^'\"]*['\"][^>]*>.*</div\\s*>\\s*$"
-)
-
-private fun composerBodyAsPlainText(body: String, isHtml: Boolean = false): String {
-    if (!isHtml && !sogoPlainContentWrapperPattern.containsMatchIn(body)) return body
-
-    val withoutTags = body
-        .replace(Regex("(?is)<(script|style)\\b[^>]*>.*?</\\1\\s*>"), "")
-        .replace(Regex("(?i)<br\\s*/?>"), "\n")
-        .replace(Regex("(?i)<li\\b[^>]*>"), "- ")
-        .replace(Regex("(?i)</(div|p|li|tr|h[1-6])\\s*>"), "\n")
-        .replace(Regex("<[^>]*>"), "")
-
-    val entityPattern = Regex("&(#x[0-9a-f]+|#[0-9]+|amp|lt|gt|quot|apos|nbsp);", RegexOption.IGNORE_CASE)
-    return entityPattern.replace(withoutTags) { match ->
-        val entity = match.groupValues[1]
-        when (entity.lowercase()) {
-            "amp" -> "&"
-            "lt" -> "<"
-            "gt" -> ">"
-            "quot" -> "\""
-            "apos" -> "'"
-            "nbsp" -> " "
-            else -> decodeNumericHtmlEntity(entity) ?: match.value
-        }
-    }
-        .replace("\r\n", "\n")
-        .replace(Regex("[\\t ]+\n"), "\n")
-        .replace(Regex("\n{3,}"), "\n\n")
-        .trim()
-}
-
-private data class ComposerReplyContent(
-    val editableText: String,
-    val quotedHtml: String?
-)
-
-private fun splitReplyContent(body: String, isHtml: Boolean): ComposerReplyContent {
-    if (body.isBlank()) return ComposerReplyContent("", null)
-
-    if (isHtml) {
-        findQuotedHtmlElement(body)?.let { range ->
-            val quoteStart = includeReplyHeaderBefore(body, range)
-            val quote = body.substring(quoteStart, range.last + 1)
-            val editable = composerBodyAsPlainText(
-                body.removeRange(quoteStart, range.last + 1),
-                isHtml = true
-            )
-            return ComposerReplyContent(editable, quote)
-        }
-    }
-
-    val plainBody = composerBodyAsPlainText(body, isHtml)
-    val headerStart = replyHeaderLineRegex.find(plainBody)?.range?.first
-    val quoteStart = headerStart
-        ?: Regex("(?m)^>[ \\t]?.*$").find(plainBody)?.range?.first
-        ?: return ComposerReplyContent(plainBody, null)
-
-    val editable = plainBody.substring(0, quoteStart).trimEnd()
-    val quotedText = plainBody.substring(quoteStart).trim()
-    if (quotedText.isBlank()) return ComposerReplyContent(plainBody, null)
-    val quotedHtml = "<blockquote type=\"cite\">${plainTextAsHtml(quotedText)}</blockquote>"
-    return ComposerReplyContent(editable, quotedHtml)
-}
-
-private fun includeReplyHeaderBefore(html: String, quoteRange: IntRange): Int {
-    if (quoteRange.first <= 0) return quoteRange.first
-    val prefix = html.substring(0, quoteRange.first)
-    val prefixWithoutTrailingBreaks = prefix.replace(
-        Regex("(?is)(?:\\s*<br\\b[^>]*>\\s*)+$"),
-        ""
-    )
-    val trailingBlock = Regex("(?is)<(div|p|span)\\b[^>]*>.*?</\\1\\s*>\\s*$")
-        .find(prefixWithoutTrailingBreaks)
-    if (trailingBlock != null) {
-        val headerText = composerBodyAsPlainText(trailingBlock.value, isHtml = true).trim()
-        if (isReplyHeaderLine(headerText)) return trailingBlock.range.first
-    }
-
-    val plainPrefix = composerBodyAsPlainText(prefixWithoutTrailingBreaks, isHtml = true)
-    val headerMatch = replyHeaderLineRegex.findAll(plainPrefix).lastOrNull()
-        ?: return quoteRange.first
-    if (plainPrefix.substring(headerMatch.range.last + 1).isNotBlank()) return quoteRange.first
-
-    val lastBreak = Regex("(?is)<br\\b[^>]*>").findAll(prefixWithoutTrailingBreaks).lastOrNull()
-    val rawStartAfterBreak = lastBreak?.range?.last?.plus(1) ?: 0
-    val rawLineStart = maxOf(rawStartAfterBreak, prefixWithoutTrailingBreaks.lastIndexOf('\n') + 1)
-    val rawHeaderCandidate = prefixWithoutTrailingBreaks.substring(rawLineStart)
-    val rawHeaderText = composerBodyAsPlainText(rawHeaderCandidate, isHtml = true).trim()
-    return if (isReplyHeaderLine(rawHeaderText)) rawLineStart else quoteRange.first
-}
-
-private val replyHeaderLineRegex = Regex(
-    "(?im)^(?:.{1,400}\\b(?:wrote|escreveu):|[- ]{5,}Mensagem original[- ]{5,})[ \\t]*$"
-)
-
-private fun isReplyHeaderLine(text: String): Boolean =
-    replyHeaderLineRegex.matches(text.trim())
-
-private fun findQuotedHtmlElement(html: String): IntRange? {
-    val openingTag = Regex("(?is)<(blockquote|div)\\b([^>]*)>")
-    val quoteCandidates = mutableListOf<Pair<Int, IntRange>>()
-    for (opening in openingTag.findAll(html)) {
-        val tagName = opening.groupValues[1].lowercase()
-        val attributes = opening.groupValues[2]
-        val wrapperClass = htmlClassTokens(attributes).any { token ->
-            token in setOf("gmail_quote", "yahoo_quoted", "protonmail_quote")
-        }
-        val citeBlockquote = tagName == "blockquote" && Regex(
-            "(?i)\\btype\\s*=\\s*(?:\"cite\"|'cite'|cite(?:\\s|$))"
-        ).containsMatchIn(attributes)
-        val priority = when {
-            wrapperClass -> 0
-            citeBlockquote -> 1
-            else -> continue
-        }
-
-        val tagPattern = Regex("(?is)</?$tagName\\b[^>]*>")
-        var depth = 0
-        for (tag in tagPattern.findAll(html, opening.range.first)) {
-            val closing = tag.value.startsWith("</")
-            val selfClosing = tag.value.endsWith("/>")
-            if (closing) depth-- else if (!selfClosing) depth++
-            if (depth == 0) {
-                quoteCandidates += priority to (opening.range.first..tag.range.last)
-                break
-            }
-        }
-    }
-    return quoteCandidates.minWithOrNull(
-        compareBy<Pair<Int, IntRange>> { it.first }.thenBy { it.second.first }
-    )?.second
-}
-
-private fun htmlClassTokens(attributes: String): List<String> {
-    val classValue = Regex("(?is)\\bclass\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))")
-        .find(attributes)
-        ?.groupValues
-        ?.drop(1)
-        ?.firstOrNull(String::isNotBlank)
-        .orEmpty()
-    return classValue.split(Regex("\\s+")).filter(String::isNotBlank)
-}
-
-private fun plainTextAsHtml(text: String): String = text
-    .replace("&", "&amp;")
-    .replace("<", "&lt;")
-    .replace(">", "&gt;")
-    .replace("\"", "&quot;")
-    .replace("'", "&#39;")
-    .replace("\r\n", "\n")
-    .replace("\r", "\n")
-    .replace("\n", "<br>")
-
-private fun decodeNumericHtmlEntity(entity: String): String? {
-    val codePoint = (if (entity.startsWith("#x", ignoreCase = true)) {
-        entity.drop(2).toIntOrNull(16)
-    } else if (entity.startsWith('#')) {
-        entity.drop(1).toIntOrNull()
-    } else {
-        null
-    }) ?: return null
-
-    if (codePoint !in 0..0x10FFFF || codePoint in 0xD800..0xDFFF) return null
-    if (codePoint <= 0xFFFF) return codePoint.toChar().toString()
-
-    val adjusted = codePoint - 0x10000
-    return buildString {
-        append((0xD800 + (adjusted shr 10)).toChar())
-        append((0xDC00 + (adjusted and 0x3FF)).toChar())
-    }
-}
-
-@Composable
-fun EmailDetailsScreen(
-    email: String,
-    message: EmailMessage,
-    folder: MailFolder,
-    mailService: SOGoMailService,
-    offlineMailCache: OfflineMailCache?,
-    darkTheme: Boolean,
-    isFavoriteLoading: Boolean,
-    favoriteErrorMessage: String?,
-    onToggleFavorite: () -> Unit,
-    isDeleteLoading: Boolean,
-    deleteErrorMessage: String?,
-    onDeleteMessage: () -> Unit,
-    isMarkingRead: Boolean,
-    markReadErrorMessage: String?,
-    onMarkRead: () -> Unit,
-    isDraft: Boolean,
-    draftEditErrorMessage: String?,
-    onEditDraft: () -> Unit,
-    onReply: () -> Unit,
-    onBack: () -> Unit
-) {
-    var isLoading by remember {
-        mutableStateOf(true)
-    }
-
-    var emailDetails by remember {
-        mutableStateOf<com.uerjmail.domain.model.EmailDetails?>(null)
-    }
-
-    var errorMessage by remember {
-        mutableStateOf<String?>(null)
-    }
-    var isShowingOfflineDetails by remember { mutableStateOf(false) }
-
-    var renderedHtml by remember {
-        mutableStateOf<String?>(null)
-    }
-
-    LaunchedEffect(email, message.uid, folder) {
-        isLoading = true
-        errorMessage = null
-        isShowingOfflineDetails = false
-        emailDetails = null
-        renderedHtml = null
-
-        val result = mailService.getEmailDetails(
-            email = email,
-            uid = message.uid,
-            folder = folder
-        )
-
-        result.onSuccess { details ->
-            emailDetails = details
-            val receivedAt = offlineMailCache?.parseReceivedAtMillis(message.receivedAt)
-                ?: offlineMailCache?.parseReceivedAtMillis(details.date)
-            offlineMailCache?.saveOpenedDetails(email, folder, message, details, receivedAt)
-        }
-
-        result.onFailure { exception ->
-            offlineMailCache?.pruneExpired()
-            val cached = offlineMailCache?.details(email, folder, message.uid)
-            if (cached != null) {
-                emailDetails = cached
-                isShowingOfflineDetails = true
-            } else {
-                errorMessage = exception.mailLoadMessage("Não foi possível carregar a mensagem.")
-            }
-        }
-
-        isLoading = false
-    }
-
-    val details = emailDetails
-    val effectiveIsDraft = isDraft || details?.isDraft == true
-
-    val body = remember(details?.parts) {
-        EmailBodySelector.select(details?.parts)
-    }
-    val displayBody = remember(body) {
-        val selectedBody = body
-        val isSogoWrappedPlainText = selectedBody != null &&
-            selectedBody.contentType.startsWith("text/plain", ignoreCase = true) &&
-            sogoPlainContentWrapperPattern.containsMatchIn(selectedBody.content)
-        if (isSogoWrappedPlainText) {
-            selectedBody?.copy(content = composerBodyAsPlainText(selectedBody.content, isHtml = true))
-        } else {
-            selectedBody
-        }
-    }
-
-    val attachments = remember(details?.parts) {
-        details?.parts?.findAttachments().orEmpty()
-    }
-
-    LaunchedEffect(displayBody?.content, displayBody?.contentType, details?.parts, isShowingOfflineDetails) {
-        renderedHtml = null
-
-        if (displayBody == null) {
-            return@LaunchedEffect
-        }
-
-        renderedHtml = if (
-            displayBody.contentType.startsWith("text/html", ignoreCase = true)
-        ) {
-            if (isShowingOfflineDetails) {
-                displayBody.content
-            } else {
-                ExternalImageLoader.enableExternalImages(
-                    mailService.embedInlineImages(html = displayBody.content, parts = details?.parts)
-                )
-            }
-        } else {
-            displayBody.content
-        }
-    }
-
-    val sender = details?.from?.firstOrNull() ?: message.senders.firstOrNull()
-    val recipientAddresses = details?.to?.takeIf { it.isNotEmpty() } ?: message.recipients
-    val hasUndisclosedRecipients = recipientAddresses.any { recipient ->
-        listOfNotNull(recipient.name, recipient.email).any {
-            it.contains("undisclosed-recipients", ignoreCase = true)
-        }
-    }
-    val recipients = recipientAddresses
-        .filterNot { recipient ->
-            listOfNotNull(recipient.name, recipient.email).any {
-                it.contains("undisclosed-recipients", ignoreCase = true)
-            }
-        }
-        .map { recipient ->
-            recipient.name?.takeIf { it.isNotBlank() }
-                ?.let { "$it <${recipient.email}>" }
-                ?: recipient.email
-        }
-        .ifEmpty {
-            if (hasUndisclosedRecipients) listOf("Destinatários não divulgados") else emptyList()
-        }
-
-    EmailMessageScreen(
-        subject = details?.subject?.ifBlank { message.subject } ?: message.subject,
-        senderName = sender?.name.orEmpty(),
-        senderAddress = sender?.email.orEmpty(),
-        recipients = recipients,
-        date = details?.date.orEmpty().ifBlank { message.relativeDate },
-        darkTheme = darkTheme,
-        bodyContent = displayBody?.content,
-        bodyContentType = displayBody?.contentType,
-        renderedHtml = renderedHtml,
-        emailResourceBaseUrl = details?.messageUrl,
-        isLoading = isLoading,
-        errorMessage = errorMessage,
-        statusMessage = if (isShowingOfflineDetails) {
-            "Sem conexão. Esta mensagem está salva neste dispositivo; anexos exigem conexão para baixar."
-        } else null,
-        isRead = message.isRead,
-        isMarkingRead = isMarkingRead,
-        markReadErrorMessage = markReadErrorMessage,
-        onMarkRead = onMarkRead,
-        isFavorite = message.isFlagged,
-        isFavoriteLoading = isFavoriteLoading,
-        favoriteErrorMessage = favoriteErrorMessage,
-        onToggleFavorite = onToggleFavorite,
-        isInTrash = folder == MailFolder.Trash,
-        isDeleteLoading = isDeleteLoading,
-        deleteErrorMessage = deleteErrorMessage,
-        onDeleteMessage = onDeleteMessage,
-        isDraft = effectiveIsDraft,
-        draftEditErrorMessage = draftEditErrorMessage,
-        onEditDraft = onEditDraft,
-        onReply = onReply,
-        attachments = attachments,
-        email = email,
-        mailService = mailService,
-        onBack = onBack
-    )
 }

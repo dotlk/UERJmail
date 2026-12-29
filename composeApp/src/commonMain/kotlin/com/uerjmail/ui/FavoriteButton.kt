@@ -12,6 +12,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
+private val filledFavoriteIcon = favoriteStarIcon(isFavorite = true)
+private val outlineFavoriteIcon = favoriteStarIcon(isFavorite = false)
+
 @Composable
 fun FavoriteButton(
     isFavorite: Boolean,
@@ -37,7 +40,7 @@ fun FavoriteButton(
             )
         } else {
             Icon(
-                imageVector = favoriteStarIcon(isFavorite, tint),
+                imageVector = if (isFavorite) filledFavoriteIcon else outlineFavoriteIcon,
                 contentDescription = if (isFavorite) {
                     "Remover dos favoritos"
                 } else {
@@ -49,10 +52,7 @@ fun FavoriteButton(
     }
 }
 
-internal fun favoriteStarIcon(
-    isFavorite: Boolean,
-    tint: androidx.compose.ui.graphics.Color
-): ImageVector = ImageVector.Builder(
+private fun favoriteStarIcon(isFavorite: Boolean): ImageVector = ImageVector.Builder(
     name = if (isFavorite) "FavoriteFilled" else "FavoriteOutline",
     defaultWidth = 24.dp,
     defaultHeight = 24.dp,
@@ -60,7 +60,7 @@ internal fun favoriteStarIcon(
     viewportHeight = 24f
 ).apply {
     if (isFavorite) {
-        path(fill = SolidColor(tint)) {
+        path(fill = SolidColor(androidx.compose.ui.graphics.Color.Black)) {
             moveTo(12f, 17.27f)
             lineTo(18.18f, 21f)
             lineTo(16.54f, 13.97f)
@@ -75,7 +75,7 @@ internal fun favoriteStarIcon(
         }
     } else {
         path(
-            stroke = SolidColor(tint),
+            stroke = SolidColor(androidx.compose.ui.graphics.Color.Black),
             strokeLineWidth = 1.7f,
             strokeLineCap = androidx.compose.ui.graphics.StrokeCap.Round,
             strokeLineJoin = androidx.compose.ui.graphics.StrokeJoin.Round

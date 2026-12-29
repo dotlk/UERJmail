@@ -18,516 +18,78 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.client.call.body
 import io.ktor.http.ContentType
-import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
-import io.ktor.client.request.forms.MultiPartFormDataContent
-import io.ktor.client.request.forms.formData
 import io.ktor.http.contentType
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
-
-data class SOGoComposeDraft(
-    val email: String,
-    val id: String,
-    val path: String,
-    val from: String,
-    val to: List<String>,
-    val cc: List<String>,
-    val bcc: List<String>,
-    val subject: String,
-    val text: String,
-    val isHtml: Boolean,
-    val attachments: List<SOGoDraftAttachment> = emptyList()
-)
-
-data class SOGoDraftAttachment(
-    val filename: String,
-    val mimeType: String,
-    val sizeBytes: Long,
-    val downloadUrl: String? = null
-)
-
-data class SOGoOutgoingMessage(
-    val from: String,
-    val to: List<String>,
-    val cc: List<String> = emptyList(),
-    val bcc: List<String> = emptyList(),
-    val subject: String = "",
-    val text: String = "",
-    val isHtml: Boolean = false
-)
 
 class SOGoSessionInvalidException(message: String) : Exception(message)
 
 class SOGoMailService(
     private val client: HttpClient
 ) {
+    private val composeService = SOGoComposeService(client)
 
     /** Returns true only when SOGo clearly rejects the restored session. */
     suspend fun hasInvalidSession(email: String): Boolean {
         val failure = getFolder(email, MailFolder.Inbox).exceptionOrNull() ?: return false
         return failure is SOGoSessionInvalidException
     }
-    suspend fun createComposeDraft(email: String): Result<SOGoComposeDraft> {
-        return try {
-            val username = email.trim()
-            val composeUrl = "$BASE_URL/SOGo/so/$username/Mail/0/compose"
-            val csrfToken = csrfTokenFor(composeUrl)
-                ?: return Result.failure(Exception("Cookie CSRF não encontrado."))
-
-            val composeResponse = client.get(composeUrl) {
-                header("X-XSRF-TOKEN", csrfToken)
-            }
-            val composeBody = composeResponse.bodyAsText()
-            if (composeResponse.status.value !in 200..299) {
-                return Result.failure(
-                    sogoActionException("Não foi possível iniciar a composição", composeResponse.status.value, composeBody, username)
-                )
-            }
-
-            val composeData = parseSogoJson(composeBody)
-                ?: return Result.failure(Exception("Resposta inválida ao iniciar a composição."))
-            val accountId = composeData.stringValue("accountId").ifBlank { "0" }
-            val mailboxPath = composeData.stringValue("mailboxPath")
-                .toSogoMailboxRoutePath()
-                .takeIf(String::isNotBlank)
-                ?: return Result.failure(Exception("O servidor não informou a pasta do rascunho."))
-            val draftId = composeData.stringValue("draftId")
-                .ifBlank { composeData.stringValue("uid") }
-                .ifBlank { composeData.stringValue("id") }
-                .takeIf(String::isNotBlank)
-                ?: return Result.failure(Exception("O servidor não informou o identificador do rascunho."))
-            val draftPath = "$accountId/$mailboxPath/$draftId"
-            val editUrl = "$BASE_URL/SOGo/so/$username/Mail/$draftPath/edit"
-            val editToken = csrfTokenFor(editUrl)
-                ?: return Result.failure(Exception("Cookie CSRF não encontrado."))
-
-            val editResponse = client.get(editUrl) {
-                header("X-XSRF-TOKEN", editToken)
-            }
-            val editBody = editResponse.bodyAsText()
-            if (editResponse.status.value !in 200..299) {
-                return Result.failure(
-                    sogoActionException("Não foi possível carregar o rascunho", editResponse.status.value, editBody, username)
-                )
-            }
-
-            val editData = parseSogoJson(editBody)
-                ?: return Result.failure(Exception("Resposta inválida ao carregar o rascunho."))
-
-            Result.success(
-                SOGoComposeDraft(
-                    email = username,
-                    id = draftId,
-                    path = draftPath,
-                    from = editData.stringValue("from").ifBlank {
-                        composeData.stringValue("from")
-                    },
-                    to = editData.stringList("to"),
-                    cc = editData.stringList("cc"),
-                    bcc = editData.stringList("bcc"),
-                    subject = editData.stringValue("subject"),
-                    text = editData.stringValue("text"),
-                    isHtml = editData["isHTML"]?.jsonPrimitive?.let {
-                        it.booleanOrNull ?: (it.intOrNull == 1)
-                    } ?: false,
-                    attachments = editData.attachmentList("attachmentAttrs")
-                )
-            )
-        } catch (exception: Exception) {
-            Result.failure(exception)
-        }
-    }
+    suspend fun createComposeDraft(email: String): Result<SOGoComposeDraft> =
+        composeService.createComposeDraft(email)
 
     suspend fun openComposeDraft(
         email: String,
         folder: MailFolder,
         uid: Long
-    ): Result<SOGoComposeDraft> {
-        return try {
-            val username = email.trim()
-            val messagePath = "0/${folder.routeName}/$uid"
-            val messageEditUrl = "$BASE_URL/SOGo/so/$username/Mail/$messagePath/edit"
-            val messageEditToken = csrfTokenFor(messageEditUrl)
-                ?: return Result.failure(Exception("Cookie CSRF não encontrado."))
-            val messageEditResponse = client.get(messageEditUrl) {
-                header("X-XSRF-TOKEN", messageEditToken)
-            }
-            val messageEditBody = messageEditResponse.bodyAsText()
-            if (messageEditResponse.status.value !in 200..299) {
-                return Result.failure(
-                    sogoActionException(
-                        "Não foi possível abrir o rascunho",
-                        messageEditResponse.status.value,
-                        messageEditBody,
-                        username
-                    )
-                )
-            }
-
-            val messageEditData = parseSogoJson(messageEditBody)
-                ?: return Result.failure(Exception("Resposta inválida ao abrir o rascunho."))
-            val accountId = messageEditData.stringValue("accountId").ifBlank { "0" }
-            val draftId = messageEditData.stringValue("draftId")
-                .ifBlank { messageEditData.stringValue("uid") }
-                .ifBlank { uid.toString() }
-            val draftPath = "$accountId/${folder.routeName}/$draftId"
-            val draftEditUrl = "$BASE_URL/SOGo/so/$username/Mail/$draftPath/edit"
-            val draftEditToken = csrfTokenFor(draftEditUrl)
-                ?: return Result.failure(Exception("Cookie CSRF não encontrado."))
-            val draftEditResponse = client.get(draftEditUrl) {
-                header("X-XSRF-TOKEN", draftEditToken)
-            }
-            val draftEditBody = draftEditResponse.bodyAsText()
-            if (draftEditResponse.status.value !in 200..299) {
-                return Result.failure(
-                    sogoActionException(
-                        "Não foi possível carregar o rascunho",
-                        draftEditResponse.status.value,
-                        draftEditBody,
-                        username
-                    )
-                )
-            }
-
-            val draftData = parseSogoJson(draftEditBody)
-                ?: return Result.failure(Exception("Resposta inválida ao carregar o rascunho."))
-            Result.success(
-                SOGoComposeDraft(
-                    email = username,
-                    id = draftId,
-                    path = draftPath,
-                    from = draftData.stringValue("from").ifBlank {
-                        messageEditData.stringValue("from")
-                    },
-                    to = draftData.stringList("to"),
-                    cc = draftData.stringList("cc"),
-                    bcc = draftData.stringList("bcc"),
-                    subject = draftData.stringValue("subject"),
-                    text = draftData.stringValue("text"),
-                    isHtml = draftData["isHTML"]?.jsonPrimitive?.let {
-                        it.booleanOrNull ?: (it.intOrNull == 1)
-                    } ?: false,
-                    attachments = draftData.attachmentList("attachmentAttrs")
-                )
-            )
-        } catch (exception: Exception) {
-            Result.failure(exception)
-        }
-    }
+    ): Result<SOGoComposeDraft> = composeService.openComposeDraft(email, folder, uid)
 
     suspend fun createReplyDraft(
         email: String,
         folder: MailFolder,
         uid: Long,
         replyAll: Boolean = false
-    ): Result<SOGoComposeDraft> {
-        return try {
-            val username = email.trim()
-            val action = if (replyAll) "replyall" else "reply"
-            val originalMessagePath = "0/${folder.routeName}/$uid"
-            val replyUrl = "$BASE_URL/SOGo/so/$username/Mail/$originalMessagePath/$action"
-            val replyToken = csrfTokenFor(replyUrl)
-                ?: return Result.failure(Exception("Cookie CSRF nÃ£o encontrado."))
-            val replyResponse = client.get(replyUrl) {
-                header("X-XSRF-TOKEN", replyToken)
-            }
-            val replyBody = replyResponse.bodyAsText()
-            if (replyResponse.status.value !in 200..299) {
-                return Result.failure(
-                    sogoActionException(
-                        if (replyAll) "NÃ£o foi possÃ­vel responder a todos" else "NÃ£o foi possÃ­vel responder",
-                        replyResponse.status.value,
-                        replyBody,
-                        username
-                    )
-                )
-            }
-
-            val replyData = parseSogoJson(replyBody)
-                ?: return Result.failure(Exception("Resposta invÃ¡lida ao criar a resposta."))
-            val accountId = replyData.stringValue("accountId").ifBlank { "0" }
-            val mailboxPath = replyData.stringValue("mailboxPath")
-                .toSogoMailboxRoutePath()
-                .takeIf(String::isNotBlank)
-                ?: return Result.failure(Exception("O servidor nÃ£o informou a pasta do rascunho."))
-            val draftId = replyData.stringValue("draftId")
-                .ifBlank { replyData.stringValue("uid") }
-                .ifBlank { replyData.stringValue("id") }
-                .takeIf(String::isNotBlank)
-                ?: return Result.failure(Exception("O servidor nÃ£o informou o identificador do rascunho."))
-            val draftPath = "$accountId/$mailboxPath/$draftId"
-            val editUrl = "$BASE_URL/SOGo/so/$username/Mail/$draftPath/edit"
-            val editToken = csrfTokenFor(editUrl)
-                ?: return Result.failure(Exception("Cookie CSRF nÃ£o encontrado."))
-            val editResponse = client.get(editUrl) {
-                header("X-XSRF-TOKEN", editToken)
-            }
-            val editBody = editResponse.bodyAsText()
-            if (editResponse.status.value !in 200..299) {
-                return Result.failure(
-                    sogoActionException(
-                        "NÃ£o foi possÃ­vel carregar o rascunho de resposta",
-                        editResponse.status.value,
-                        editBody,
-                        username
-                    )
-                )
-            }
-
-            val editData = parseSogoJson(editBody)
-                ?: return Result.failure(Exception("Resposta invÃ¡lida ao carregar o rascunho de resposta."))
-            Result.success(
-                SOGoComposeDraft(
-                    email = username,
-                    id = draftId,
-                    path = draftPath,
-                    from = editData.stringValue("from").ifBlank {
-                        replyData.stringValue("from")
-                    },
-                    to = editData.stringList("to"),
-                    cc = editData.stringList("cc"),
-                    bcc = editData.stringList("bcc"),
-                    subject = editData.stringValue("subject"),
-                    text = editData.stringValue("text"),
-                    isHtml = editData["isHTML"]?.jsonPrimitive?.let {
-                        it.booleanOrNull ?: (it.intOrNull == 1)
-                    } ?: false,
-                    attachments = editData.attachmentList("attachmentAttrs")
-                )
-            )
-        } catch (exception: Exception) {
-            Result.failure(exception)
-        }
-    }
+    ): Result<SOGoComposeDraft> = composeService.createReplyDraft(email, folder, uid, replyAll)
 
     suspend fun saveComposeDraft(
         draft: SOGoComposeDraft,
         message: SOGoOutgoingMessage
-    ): Result<Unit> = performComposeAction(
-        draft = draft,
-        action = "save",
-        message = message,
-        actionLabel = "Não foi possível salvar o rascunho"
-    )
+    ): Result<Unit> = composeService.saveComposeDraft(draft, message)
 
     suspend fun sendComposeDraft(
         draft: SOGoComposeDraft,
         message: SOGoOutgoingMessage
-    ): Result<Unit> = performComposeAction(
-        draft = draft,
-        action = "send",
-        message = message,
-        actionLabel = "Não foi possível enviar a mensagem"
-    )
+    ): Result<Unit> = composeService.sendComposeDraft(draft, message)
 
     suspend fun uploadComposeAttachment(
         draft: SOGoComposeDraft,
         filename: String,
         mimeType: String,
         bytes: ByteArray
-    ): Result<SOGoDraftAttachment> {
-        return try {
-            val uploadUrl = "$BASE_URL/SOGo/so/${draft.email}/Mail/${draft.path}/save"
-            val csrfToken = csrfTokenFor(uploadUrl)
-                ?: return Result.failure(Exception("Cookie CSRF nÃ£o encontrado."))
-            val safeFilename = filename.substringAfterLast('/').substringAfterLast('\\')
-                .replace('"', '_')
-                .replace('\r', '_')
-                .replace('\n', '_')
-                .ifBlank { "anexo" }
-            val fileContentType = runCatching { ContentType.parse(mimeType) }
-                .getOrDefault(ContentType.Application.OctetStream)
-            val response = client.post(uploadUrl) {
-                header("X-XSRF-TOKEN", csrfToken)
-                setBody(
-                    MultiPartFormDataContent(
-                        formData {
-                            append(
-                                key = "attachments",
-                                value = bytes,
-                                headers = Headers.build {
-                                    append(HttpHeaders.ContentType, fileContentType.toString())
-                                    append(
-                                        HttpHeaders.ContentDisposition,
-                                        "form-data; name=\"attachments\"; filename=\"$safeFilename\""
-                                    )
-                                }
-                            )
-                        }
-                    )
-                )
-            }
-            val responseBody = response.bodyAsText()
-            if (response.status.value !in 200..299) {
-                return Result.failure(
-                    sogoActionException("Não foi possível anexar o arquivo", response.status.value, responseBody, draft.email)
-                )
-            }
-            val responseData = parseSogoJson(responseBody)
-            if (responseData?.stringValue("status").equals("failure", ignoreCase = true)) {
-                val serverMessage = sanitizeMoveErrorDetails(
-                    responseData?.stringValue("message").orEmpty(),
-                    draft.email
-                )
-                return Result.failure(Exception(serverMessage.ifBlank { "Não foi possível anexar o arquivo." }))
-            }
-            val uploadedAttachment = responseData
-                ?.attachmentList("lastAttachmentAttrs")
-                ?.lastOrNull()
-                ?: SOGoDraftAttachment(safeFilename, fileContentType.toString(), bytes.size.toLong())
-            Result.success(uploadedAttachment)
-        } catch (exception: Exception) {
-            Result.failure(exception)
-        }
-    }
+    ): Result<SOGoDraftAttachment> = composeService.uploadComposeAttachment(draft, filename, mimeType, bytes)
 
     suspend fun removeComposeAttachment(
         draft: SOGoComposeDraft,
         filename: String
-    ): Result<Unit> {
-        return try {
-            val deleteUrl = "$BASE_URL/SOGo/so/${draft.email}/Mail/${draft.path}/deleteAttachment"
-            val csrfToken = csrfTokenFor(deleteUrl)
-                ?: return Result.failure(Exception("Cookie CSRF nÃ£o encontrado."))
-            val response = client.get(deleteUrl) {
-                parameter("filename", filename)
-                header("X-XSRF-TOKEN", csrfToken)
-            }
-            val responseBody = response.bodyAsText()
-            if (response.status.value !in 200..299) {
-                Result.failure(
-                    sogoActionException("Não foi possível remover o anexo", response.status.value, responseBody, draft.email)
-                )
-            } else {
-                val responseData = parseSogoJson(responseBody)
-                if (responseData?.stringValue("status").equals("failure", ignoreCase = true)) {
-                    val serverMessage = sanitizeMoveErrorDetails(
-                        responseData?.stringValue("message").orEmpty(),
-                        draft.email
-                    )
-                    Result.failure(Exception(serverMessage.ifBlank { "Não foi possível remover o anexo." }))
-                } else {
-                    Result.success(Unit)
-                }
-            }
-        } catch (exception: Exception) {
-            Result.failure(exception)
-        }
-    }
+    ): Result<Unit> = composeService.removeComposeAttachment(draft, filename)
 
-    suspend fun discardComposeDraft(draft: SOGoComposeDraft): Result<Unit> {
-        return try {
-            if (draft.path.isBlank()) {
-                return Result.failure(Exception("O caminho do rascunho não permite removê-lo."))
-            }
-            val deleteUrl = "$BASE_URL/SOGo/so/${draft.email}/Mail/${draft.path}/delete"
-            val csrfToken = csrfTokenFor(deleteUrl)
-                ?: return Result.failure(Exception("Cookie CSRF não encontrado."))
-            val response = client.get(deleteUrl) {
-                header("X-XSRF-TOKEN", csrfToken)
-            }
-            val responseBody = response.bodyAsText()
-            if (response.status.value !in 200..299) {
-                Result.failure(
-                    sogoActionException(
-                        "Não foi possível descartar o rascunho",
-                        response.status.value,
-                        responseBody,
-                        draft.email
-                    )
-                )
-            } else {
-                val responseData = parseSogoJson(responseBody)
-                if (responseData?.stringValue("status").equals("failure", ignoreCase = true)) {
-                    val serverMessage = sanitizeMoveErrorDetails(
-                        responseData?.stringValue("message").orEmpty(),
-                        draft.email
-                    )
-                    Result.failure(Exception(serverMessage.ifBlank { "Não foi possível descartar o rascunho." }))
-                } else {
-                    Result.success(Unit)
-                }
-            }
-        } catch (exception: Exception) {
-            Result.failure(exception)
-        }
-    }
+    suspend fun discardComposeDraft(draft: SOGoComposeDraft): Result<Unit> =
+        composeService.discardComposeDraft(draft)
 
-    private suspend fun performComposeAction(
-        draft: SOGoComposeDraft,
-        action: String,
-        message: SOGoOutgoingMessage,
-        actionLabel: String
-    ): Result<Unit> {
-        return try {
-            val actionUrl = "$BASE_URL/SOGo/so/${draft.email}/Mail/${draft.path}/$action"
-            val csrfToken = csrfTokenFor(actionUrl)
-                ?: return Result.failure(Exception("Cookie CSRF não encontrado."))
-            val response = client.post(actionUrl) {
-                contentType(ContentType.Application.Json)
-                header("X-XSRF-TOKEN", csrfToken)
-                setBody(
-                    ComposeMessageRequest(
-                        from = message.from,
-                        to = message.to,
-                        cc = message.cc,
-                        bcc = message.bcc,
-                        subject = message.subject,
-                        text = message.text,
-                        isHTML = message.isHtml
-                    )
-                )
-            }
-            val responseBody = response.bodyAsText()
-            if (response.status.value !in 200..299) {
-                return Result.failure(
-                    sogoActionException(actionLabel, response.status.value, responseBody, draft.email)
-                )
-            }
-
-            val responseData = parseSogoJson(responseBody)
-            val status = responseData?.stringValue("status")
-            if (status.equals("failure", ignoreCase = true)) {
-                val messageText = responseData?.stringValue("message").orEmpty()
-                val safeMessage = sanitizeMoveErrorDetails(messageText, draft.email)
-                Result.failure(
-                    Exception(
-                        safeMessage.ifBlank {
-                            "$actionLabel: HTTP ${response.status.value}."
-                        }
-                    )
-                )
-            } else {
-                Result.success(Unit)
-            }
-        } catch (exception: Exception) {
-            Result.failure(exception)
-        }
-    }
-
-    private suspend fun csrfTokenFor(url: String): String? =
-        client.cookies(url).firstOrNull {
-            it.name.equals("XSRF-TOKEN", ignoreCase = true)
-        }?.value
 
     suspend fun getUnreadCounts(email: String): Result<Map<MailFolder, Int>> {
         return try {
             val username = email.trim()
-            val unseenCountUrl = "$BASE_URL/SOGo/so/$username/Mail/unseenCount"
-            val csrfToken = csrfTokenFor(unseenCountUrl)
+            val unseenCountUrl = "$SOGO_BASE_URL/SOGo/so/$username/Mail/unseenCount"
+            val csrfToken = client.csrfTokenFor(unseenCountUrl)
                 ?: return Result.failure(Exception("Cookie CSRF não encontrado."))
 
             val response = client.post(unseenCountUrl) {
@@ -571,7 +133,7 @@ class SOGoMailService(
         return try {
             val username = email.trim()
             val folderUrl =
-                "$BASE_URL/SOGo/so/$username/Mail/0/${folder.routeName}/view"
+                "$SOGO_BASE_URL/SOGo/so/$username/Mail/0/${folder.routeName}/view"
 
             val sessionCookies = client.cookies(folderUrl)
 
@@ -686,7 +248,7 @@ class SOGoMailService(
         return try {
             val username = email.trim()
             val emailUrl =
-                "$BASE_URL/SOGo/so/$username/Mail/0/${folder.routeName}/$uid/view"
+                "$SOGO_BASE_URL/SOGo/so/$username/Mail/0/${folder.routeName}/$uid/view"
 
             val sessionCookies = client.cookies(emailUrl)
 
@@ -737,7 +299,7 @@ class SOGoMailService(
                 "markMessageUnflagged"
             }
             val messageActionUrl =
-                "$BASE_URL/SOGo/so/${email.trim()}/Mail/0/${folder.routeName}/$uid/$action"
+                "$SOGO_BASE_URL/SOGo/so/${email.trim()}/Mail/0/${folder.routeName}/$uid/$action"
 
             val csrfCookie = client.cookies(messageActionUrl).firstOrNull {
                 it.name.equals("XSRF-TOKEN", ignoreCase = true)
@@ -768,7 +330,7 @@ class SOGoMailService(
     ): Result<Unit> {
         return try {
             val messageActionUrl =
-                "$BASE_URL/SOGo/so/${email.trim()}/Mail/0/${folder.routeName}/$uid/markMessageRead"
+                "$SOGO_BASE_URL/SOGo/so/${email.trim()}/Mail/0/${folder.routeName}/$uid/markMessageRead"
             val csrfCookie = client.cookies(messageActionUrl).firstOrNull {
                 it.name.equals("XSRF-TOKEN", ignoreCase = true)
             } ?: return Result.failure(Exception("Cookie CSRF nÃ£o encontrado."))
@@ -804,7 +366,7 @@ class SOGoMailService(
 
         return try {
             val deleteUrl =
-                "$BASE_URL/SOGo/so/${email.trim()}/Mail/0/${folder.routeName}/batchDelete"
+                "$SOGO_BASE_URL/SOGo/so/${email.trim()}/Mail/0/${folder.routeName}/batchDelete"
             val csrfCookie = client.cookies(deleteUrl).firstOrNull {
                 it.name.equals("XSRF-TOKEN", ignoreCase = true)
             } ?: return Result.failure(Exception("Cookie CSRF não encontrado."))
@@ -835,7 +397,7 @@ class SOGoMailService(
 
         return try {
             val moveUrl =
-                "$BASE_URL/SOGo/so/${email.trim()}/Mail/0/${MailFolder.Trash.routeName}/moveMessages"
+                "$SOGO_BASE_URL/SOGo/so/${email.trim()}/Mail/0/${MailFolder.Trash.routeName}/moveMessages"
             val csrfCookie = client.cookies(moveUrl).firstOrNull {
                 it.name.equals("XSRF-TOKEN", ignoreCase = true)
             } ?: return Result.failure(Exception("Cookie CSRF nÃ£o encontrado."))
@@ -871,7 +433,7 @@ class SOGoMailService(
     suspend fun emptyTrash(email: String): Result<Unit> {
         return try {
             val emptyTrashUrl =
-                "$BASE_URL/SOGo/so/${email.trim()}/Mail/0/${MailFolder.Trash.routeName}/emptyTrash"
+                "$SOGO_BASE_URL/SOGo/so/${email.trim()}/Mail/0/${MailFolder.Trash.routeName}/emptyTrash"
             val csrfCookie = client.cookies(emptyTrashUrl).firstOrNull {
                 it.name.equals("XSRF-TOKEN", ignoreCase = true)
             } ?: return Result.failure(Exception("Cookie CSRF nÃ£o encontrado."))
@@ -905,15 +467,15 @@ class SOGoMailService(
             }
 
             val attachmentUrl = when {
-                rawUrl.startsWith("$BASE_URL/") -> rawUrl
-                rawUrl.startsWith("/") -> "$BASE_URL$rawUrl"
+                rawUrl.startsWith("$SOGO_BASE_URL/") -> rawUrl
+                rawUrl.startsWith("/") -> "$SOGO_BASE_URL$rawUrl"
                 rawUrl.startsWith("http://", ignoreCase = true) ||
                     rawUrl.startsWith("https://", ignoreCase = true) -> {
                     return Result.failure(
                         Exception("URL externa de anexo não permitida.")
                     )
                 }
-                else -> "$BASE_URL/$rawUrl"
+                else -> "$SOGO_BASE_URL/$rawUrl"
             }
 
             val csrfCookie = client.cookies(attachmentUrl).firstOrNull {
@@ -1039,8 +601,8 @@ class SOGoMailService(
 
     private fun resolveSogoUrl(rawUrl: String): String? {
         return when {
-            rawUrl.startsWith("$BASE_URL/") -> rawUrl
-            rawUrl.startsWith("/") -> "$BASE_URL$rawUrl"
+            rawUrl.startsWith("$SOGO_BASE_URL/") -> rawUrl
+            rawUrl.startsWith("/") -> "$SOGO_BASE_URL$rawUrl"
             else -> null
         }
     }
@@ -1080,90 +642,21 @@ class SOGoMailService(
     )
 
     @Serializable
-    private data class ComposeMessageRequest(
-        val from: String,
-        val to: List<String>,
-        val cc: List<String>,
-        val bcc: List<String>,
-        val subject: String,
-        val text: String,
-        val isHTML: Boolean
-    )
-
-    @Serializable
     private data class SortingAttributes(
         val sort: String,
         val asc: Int,
         val dry: Int
     )
 
-    companion object {
-        private const val BASE_URL = "https://webmail.uerj.br"
-    }
 }
 
-private fun parseSogoJson(body: String): JsonObject? =
+internal fun parseSogoJson(body: String): JsonObject? =
     runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull()
 
-/** SOGo returns an IMAP path; mirror its asCSSIdentifier + folder route conversion. */
-private fun String.toSogoMailboxRoutePath(): String = trim('/')
-    .split('/')
-    .filter(String::isNotBlank)
-    .joinToString("/") { component ->
-        val cssEscapes = mapOf(
-            '_' to "_U_", '.' to "_D_", '#' to "_H_", '@' to "_A_", '*' to "_S_",
-            ':' to "_C_", ';' to "_SC_", ',' to "_CO_", ' ' to "_SP_", '\'' to "_SQ_",
-            '"' to "_DQ_", '(' to "_LP_", ')' to "_RP_", '[' to "_LS_", ']' to "_RS_",
-            '{' to "_LC_", '}' to "_RC_", '&' to "_AM_", '+' to "_P_", '$' to "_DS_"
-        )
-        buildString {
-            append("folder")
-            if (component.firstOrNull()?.isDigit() == true) append('_')
-            component.forEach { character ->
-                val escaped = cssEscapes[character]
-                if (escaped == null) append(character) else append(escaped)
-            }
-        }
-    }
-
-private fun JsonObject.stringValue(key: String): String =
+internal fun JsonObject.stringValue(key: String): String =
     this[key]?.jsonPrimitive?.contentOrNull.orEmpty()
 
-private fun JsonObject.stringList(key: String): List<String> {
-    val array = this[key] as? JsonArray ?: return emptyList()
-    return array.mapNotNull { element: JsonElement ->
-        when (element) {
-            is JsonObject -> element.stringValue("email")
-                .takeIf(String::isNotBlank)
-                ?.let { address ->
-                    val name = element.stringValue("name")
-                    if (name.isBlank()) "<$address>" else "$name <$address>"
-                }
-            else -> element.jsonPrimitive.contentOrNull
-        }
-    }
-}
-
-private fun JsonObject.attachmentList(key: String): List<SOGoDraftAttachment> {
-    val array = runCatching { this[key]?.jsonArray }.getOrNull() ?: return emptyList()
-    return array.mapNotNull { element ->
-        runCatching { element.jsonObject.toDraftAttachment() }.getOrNull()
-    }
-}
-
-private fun JsonObject.toDraftAttachment(): SOGoDraftAttachment? {
-    val filename = stringValue("filename").ifBlank { return null }
-    return SOGoDraftAttachment(
-        filename = filename,
-        mimeType = stringValue("mimetype").ifBlank {
-            stringValue("contentType").ifBlank { "application/octet-stream" }
-        },
-        sizeBytes = stringValue("size").toLongOrNull() ?: 0L,
-        downloadUrl = stringValue("url").takeIf(String::isNotBlank)
-    )
-}
-
-private fun sogoActionException(
+internal fun sogoActionException(
     label: String,
     status: Int,
     body: String,
@@ -1175,7 +668,7 @@ private fun sogoActionException(
     return Exception("$label: HTTP $status.$suffix")
 }
 
-private fun sanitizeMoveErrorDetails(body: String, email: String): String {
+internal fun sanitizeMoveErrorDetails(body: String, email: String): String {
     val withoutMarkup = body
         .replace(Regex("(?is)<(script|style)\\b[^>]*>.*?</\\1>"), " ")
         .replace(Regex("(?s)<[^>]*>"), " ")
