@@ -452,6 +452,9 @@ fun InboxScreen(
     var reloadKey by remember {
         mutableIntStateOf(0)
     }
+    var manualRefreshRequestId by remember { mutableIntStateOf(0) }
+    var handledManualRefreshRequestId by remember(email) { mutableIntStateOf(0) }
+    var manualRefreshFolder by remember(email) { mutableStateOf<MailFolder?>(null) }
 
     var unreadCounts by remember(email) {
         mutableStateOf<Map<MailFolder, Int>?>(null)
@@ -1195,9 +1198,19 @@ fun InboxScreen(
         inboxListState.scrollToItem(0)
     }
 
-    LaunchedEffect(email, folderLoadKey, showSaved, reloadKey) {
+    LaunchedEffect(email, folderLoadKey, showSaved, reloadKey, manualRefreshRequestId) {
+        val currentManualRefreshRequestId = manualRefreshRequestId
+        val isManualRefresh = currentManualRefreshRequestId > handledManualRefreshRequestId &&
+            manualRefreshFolder == selectedFolder && !showSaved
+        if (currentManualRefreshRequestId > handledManualRefreshRequestId && !isManualRefresh) {
+            handledManualRefreshRequestId = currentManualRefreshRequestId
+        }
         offlineSyncJob?.cancelAndJoin()
         offlineSyncJob = null
+        if (isManualRefresh) {
+            handledManualRefreshRequestId = currentManualRefreshRequestId
+            inboxListState.scrollToItem(0)
+        }
         isLoading = true
         errorMessage = null
         isShowingOfflineData = false
@@ -1637,7 +1650,11 @@ fun InboxScreen(
                     )
                 }
                 androidx.compose.material3.IconButton(
-                    onClick = { reloadKey++ },
+                    onClick = {
+                        manualRefreshFolder = selectedFolder
+                        manualRefreshRequestId++
+                        reloadKey++
+                    },
                     enabled = !isLoading
                 ) {
                     if (isLoading) {
